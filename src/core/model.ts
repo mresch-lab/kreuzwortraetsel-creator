@@ -184,8 +184,8 @@ export function checkPlacement(p: Puzzle, cand: WordShape, opts: { extend: boole
   if (ci) {
     if (ci.letterWords.length > 0) fail('Ein Fragekästchen kann nicht auf einem Buchstabenfeld liegen', cand.clue);
     if (ci.clueWords.length >= 2) fail('Dieses Fragekästchen hat schon zwei Fragen', cand.clue);
-    else if (ci.clueWords.length === 1 && ci.clueWords[0].dir === cand.dir) {
-      fail('Ein geteiltes Fragekästchen braucht eine Frage nach rechts und eine nach unten', cand.clue);
+    else if (ci.clueWords.length === 1 && !isSplitPair(ci.clueWords[0].start, cand.start)) {
+      fail('Geteiltes Fragekästchen: ein Wort beginnt rechts daneben, das andere darunter', cand.clue);
     }
   }
 
@@ -251,18 +251,29 @@ export function setLetter(p: Puzzle, pos: Pos, ch: string): void {
   else delete p.letters[k];
 }
 
-/** Lesereihenfolge: Fragekästchen von oben links nach unten rechts, oben (rechts) vor unten. */
+/**
+ * Geteiltes Fragekästchen: ein Wort beginnt rechts daneben (obere Hälfte),
+ * das andere darunter (untere Hälfte). Laufrichtung ist jeweils frei.
+ */
+export function isSplitPair(a: Side, b: Side): boolean {
+  return (a === 'right' && b === 'below') || (a === 'below' && b === 'right');
+}
+
+/** 0 = obere Hälfte (beginnt rechts), 1 = untere Hälfte */
+const halfOrder = (w: Word) => (w.start === 'below' ? 1 : 0);
+
+/** Lesereihenfolge: Fragekästchen von oben links nach unten rechts, obere vor unterer Hälfte. */
 export function sortedWords(p: Puzzle): Word[] {
   return [...p.words].sort(
-    (a, b) => a.clue.r - b.clue.r || a.clue.c - b.clue.c || (a.dir === 'across' ? -1 : 1) - (b.dir === 'across' ? -1 : 1),
+    (a, b) => a.clue.r - b.clue.r || a.clue.c - b.clue.c || halfOrder(a) - halfOrder(b),
   );
 }
 
-/** Wörter eines Fragekästchens in Anzeige-Reihenfolge (oben: nach rechts, unten: nach unten). */
+/** Wörter eines Fragekästchens in Anzeige-Reihenfolge (oben: beginnt rechts, unten: beginnt darunter). */
 export function wordsAtClue(p: Puzzle, pos: Pos): Word[] {
   return p.words
     .filter((w) => w.clue.r === pos.r && w.clue.c === pos.c)
-    .sort((a, b) => (a.dir === 'across' ? -1 : 1) - (b.dir === 'across' ? -1 : 1));
+    .sort((a, b) => halfOrder(a) - halfOrder(b));
 }
 
 /**

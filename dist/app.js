@@ -105,8 +105,8 @@
     if (ci) {
       if (ci.letterWords.length > 0) fail("Ein Fragek\xE4stchen kann nicht auf einem Buchstabenfeld liegen", cand.clue);
       if (ci.clueWords.length >= 2) fail("Dieses Fragek\xE4stchen hat schon zwei Fragen", cand.clue);
-      else if (ci.clueWords.length === 1 && ci.clueWords[0].dir === cand.dir) {
-        fail("Ein geteiltes Fragek\xE4stchen braucht eine Frage nach rechts und eine nach unten", cand.clue);
+      else if (ci.clueWords.length === 1 && !isSplitPair(ci.clueWords[0].start, cand.start)) {
+        fail("Geteiltes Fragek\xE4stchen: ein Wort beginnt rechts daneben, das andere darunter", cand.clue);
       }
     }
     const newCellKeys = /* @__PURE__ */ new Set();
@@ -162,13 +162,17 @@
     if (ch) p.letters[k] = ch;
     else delete p.letters[k];
   }
+  function isSplitPair(a, b) {
+    return a === "right" && b === "below" || a === "below" && b === "right";
+  }
+  var halfOrder = (w) => w.start === "below" ? 1 : 0;
   function sortedWords(p) {
     return [...p.words].sort(
-      (a, b) => a.clue.r - b.clue.r || a.clue.c - b.clue.c || (a.dir === "across" ? -1 : 1) - (b.dir === "across" ? -1 : 1)
+      (a, b) => a.clue.r - b.clue.r || a.clue.c - b.clue.c || halfOrder(a) - halfOrder(b)
     );
   }
   function wordsAtClue(p, pos) {
-    return p.words.filter((w) => w.clue.r === pos.r && w.clue.c === pos.c).sort((a, b) => (a.dir === "across" ? -1 : 1) - (b.dir === "across" ? -1 : 1));
+    return p.words.filter((w) => w.clue.r === pos.r && w.clue.c === pos.c).sort((a, b) => halfOrder(a) - halfOrder(b));
   }
   function normalizeInput(s) {
     return s.toUpperCase().replace(/Ä/g, "AE").replace(/Ö/g, "OE").replace(/Ü/g, "UE").replace(/ß|ẞ/g, "SS").replace(/[^A-Z]/g, "");

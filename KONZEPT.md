@@ -18,7 +18,7 @@ Zielgruppe: allgemein, alle Kreuzworträtsel-Fans. Später eventuell Teil einer 
 ### Zelltypen
 
 - **leer** – gehört nicht zum Rätsel
-- **Fragekästchen** – eine Frage oder zwei Fragen (geteilt: oben → nach rechts, unten → nach unten)
+- **Fragekästchen** – eine Frage oder zwei Fragen (geteilt: oben = Wort beginnt rechts daneben, unten = Wort beginnt darunter; Laufrichtung jeweils frei)
 - **Buchstabenfeld** – gehört immer zu mindestens einem Wort
 
 ### Pfeilvarianten (6)
@@ -39,7 +39,7 @@ Zielgruppe: allgemein, alle Kreuzworträtsel-Fans. Später eventuell Teil einer 
 - Maus auf ein leeres Feld, gedrückt halten, ziehen: Startfeld wird Fragekästchen, die gezogenen Felder werden Buchstabenfelder.
 - **Die Form des Zugs bestimmt den Pfeil**: gerade ziehen → gerader Pfeil; erst 1 Feld in eine Richtung, dann abbiegen → geknickter Pfeil.
 - Vorschau während des Ziehens, angelegt wird erst beim Loslassen.
-- Start auf bestehendem Fragekästchen → zweite Frage (nur Kombination rechts + unten).
+- Start auf bestehendem Fragekästchen → zweite Frage (ein Wort beginnt rechts daneben, eines darunter).
 - Start auf Buchstabenfeld → verboten.
 - Über bestehende Buchstaben ziehen ist erlaubt (Kreuzung); diese Buchstaben sind dann fix.
 - Wörter dürfen nicht nahtlos an andere Buchstaben in derselben Zeile/Spalte anschließen.
