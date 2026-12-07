@@ -105,7 +105,7 @@
     }
     p.letters = letters;
   }
-  function checkPlacement(p, cand) {
+  function checkPlacement(p, cand, opts = {}) {
     const bad = [];
     let reason;
     const fail = (msg, ...cells2) => {
@@ -119,7 +119,7 @@
     const cells = wordCells(cand);
     const clueK = posKey(cand.clue);
     if (cand.length < 2) fail("Ein Wort braucht mindestens 2 Buchstaben", ...cells);
-    if (p.mode === "rect") {
+    if (p.mode === "rect" && !opts.frameUnlocked) {
       for (const pos of [cand.clue, ...cells]) {
         if (pos.r < 0 || pos.c < 0) fail(FRAME_FIXED_MSG, pos);
       }
@@ -199,6 +199,19 @@
   }
   function normalizeInput(s) {
     return s.toUpperCase().replace(/Ä/g, "AE").replace(/Ö/g, "OE").replace(/Ü/g, "UE").replace(/ß|ẞ/g, "SS").replace(/[^A-Z]/g, "");
+  }
+  function wordBounds(p) {
+    if (!p.words.length) return null;
+    const b = { minR: Infinity, minC: Infinity, maxR: -Infinity, maxC: -Infinity };
+    for (const w of p.words) {
+      for (const c of [w.clue, ...wordCells(w)]) {
+        b.minR = Math.min(b.minR, c.r);
+        b.maxR = Math.max(b.maxR, c.r);
+        b.minC = Math.min(b.minC, c.c);
+        b.maxC = Math.max(b.maxC, c.c);
+      }
+    }
+    return b;
   }
   function contentBounds(p) {
     const b = { minR: 0, minC: 0, maxR: p.frame.rows - 1, maxC: p.frame.cols - 1 };
@@ -488,6 +501,7 @@
     warnSoft: "rgba(224,161,0,0.18)"
   };
   var PAD = 6;
+  var LOCK_POS = { x: -15, y: -15 };
   var esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   var rect = (r, c, attrs) => `<rect x="${c * CELL}" y="${r * CELL}" width="${CELL}" height="${CELL}" ${attrs}/>`;
   function renderWorld(inp) {
@@ -550,45 +564,61 @@
     }
     return out.join("");
   }
-  function frameHandles(f) {
-    const W = f.cols * CELL;
-    const H = f.rows * CELL;
-    return [
-      { edge: "right", x: W, y: H / 2 },
-      { edge: "bottom", x: W / 2, y: H },
-      { edge: "corner", x: W, y: H }
+  function frameHandles(f, unlocked) {
+    const L = f.left * CELL;
+    const T = f.top * CELL;
+    const R = (f.left + f.cols) * CELL;
+    const B = (f.top + f.rows) * CELL;
+    const hs = [
+      { edge: "right", x: R, y: (T + B) / 2 },
+      { edge: "bottom", x: (L + R) / 2, y: B },
+      { edge: "corner", x: R, y: B }
     ];
+    if (unlocked) {
+      hs.push({ edge: "left", x: L, y: (T + B) / 2 }, { edge: "top", x: (L + R) / 2, y: T }, { edge: "topleft", x: L, y: T });
+    }
+    return hs;
   }
   function renderFrame(p, inp) {
     const out = [];
     const W = p.frame.cols * CELL;
     const H = p.frame.rows * CELL;
     const rectMode = p.mode === "rect";
+    const locked = rectMode && !inp.frameUnlocked;
     if (rectMode) {
       out.push(`<rect x="0" y="0" width="${W}" height="${H}" fill="none" stroke="${COLOR.frame}" stroke-width="3" pointer-events="none"/>`);
-      const fixColor = inp.frameFlash ? COLOR.warn : COLOR.frame;
-      const o = inp.frameFlash ? 2.5 : 1.5;
-      out.push(`<path d="M ${-o} ${H + 1.5} L ${-o} ${-o} L ${W + 1.5} ${-o}" fill="none" stroke="${fixColor}" stroke-width="${inp.frameFlash ? 7 : 5}" stroke-linecap="square" pointer-events="none"/>`);
-      out.push(lockIcon(-15, -15, fixColor));
+      if (locked) {
+        const fixColor = inp.frameFlash ? COLOR.warn : COLOR.frame;
+        const o = inp.frameFlash ? 2.5 : 1.5;
+        out.push(`<path d="M ${-o} ${H + 1.5} L ${-o} ${-o} L ${W + 1.5} ${-o}" fill="none" stroke="${fixColor}" stroke-width="${inp.frameFlash ? 7 : 5}" stroke-linecap="square" pointer-events="none"/>`);
+      }
+      out.push(lockIcon(LOCK_POS.x, LOCK_POS.y, !locked, locked ? inp.frameFlash ? COLOR.warn : COLOR.frame : COLOR.accent));
     } else {
       out.push(`<rect x="0" y="0" width="${W}" height="${H}" fill="none" stroke="${COLOR.frame}" stroke-width="1.5" stroke-dasharray="8 6" opacity="0.55" pointer-events="none"/>`);
     }
     if (inp.framePreview) {
       const f = inp.framePreview;
-      out.push(`<rect x="0" y="0" width="${f.cols * CELL}" height="${f.rows * CELL}" fill="none" stroke="${COLOR.accent}" stroke-width="2.5" stroke-dasharray="9 6" pointer-events="none"/>`);
-      out.push(`<g pointer-events="none"><rect x="${f.cols * CELL - 64}" y="${f.rows * CELL + 8}" width="64" height="20" rx="10" fill="${COLOR.accent}"/><text x="${f.cols * CELL - 32}" y="${f.rows * CELL + 18.5}" font-family="${esc(LETTER_FONT)}" font-size="11" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="central">${f.cols} \xD7 ${f.rows}</text></g>`);
+      const x = f.left * CELL;
+      const y = f.top * CELL;
+      const w = f.cols * CELL;
+      const h = f.rows * CELL;
+      out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="none" stroke="${COLOR.accent}" stroke-width="2.5" stroke-dasharray="9 6" pointer-events="none"/>`);
+      out.push(`<g pointer-events="none"><rect x="${x + w - 64}" y="${y + h + 8}" width="64" height="20" rx="10" fill="${COLOR.accent}"/><text x="${x + w - 32}" y="${y + h + 18.5}" font-family="${esc(LETTER_FONT)}" font-size="11" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="central">${f.cols} \xD7 ${f.rows}</text></g>`);
     }
     if (inp.showFrameHandles) {
-      for (const h of frameHandles(inp.framePreview ?? p.frame)) {
+      const box = inp.framePreview ?? { top: 0, left: 0, rows: p.frame.rows, cols: p.frame.cols };
+      for (const h of frameHandles(box, rectMode && inp.frameUnlocked)) {
+        const st = `fill="#fff" stroke="${COLOR.frame}" stroke-width="2"`;
         out.push(
-          h.edge === "corner" ? `<rect class="frame-handle" x="${h.x - 6}" y="${h.y - 6}" width="12" height="12" rx="3" fill="#fff" stroke="${COLOR.frame}" stroke-width="2"/>` : h.edge === "right" ? `<rect class="frame-handle" x="${h.x - 4.5}" y="${h.y - 14}" width="9" height="28" rx="4.5" fill="#fff" stroke="${COLOR.frame}" stroke-width="2"/>` : `<rect class="frame-handle" x="${h.x - 14}" y="${h.y - 4.5}" width="28" height="9" rx="4.5" fill="#fff" stroke="${COLOR.frame}" stroke-width="2"/>`
+          h.edge === "corner" || h.edge === "topleft" ? `<rect x="${h.x - 6}" y="${h.y - 6}" width="12" height="12" rx="3" ${st}/>` : h.edge === "right" || h.edge === "left" ? `<rect x="${h.x - 4.5}" y="${h.y - 14}" width="9" height="28" rx="4.5" ${st}/>` : `<rect x="${h.x - 14}" y="${h.y - 4.5}" width="28" height="9" rx="4.5" ${st}/>`
         );
       }
     }
     return out.join("");
   }
-  function lockIcon(x, y, color) {
-    return `<g pointer-events="none" transform="translate(${x} ${y})"><title>Rahmen links und oben fix</title><rect x="-5" y="-1" width="10" height="8" rx="1.5" fill="${color}"/><path d="M -3 -1 V -3.5 A 3 3 0 0 1 3 -3.5 V -1" fill="none" stroke="${color}" stroke-width="1.6"/></g>`;
+  function lockIcon(x, y, open, color) {
+    const shackle = open ? `<path d="M -3 -1 V -5 A 3 3 0 0 1 3 -5 V -4" fill="none" stroke="${color}" stroke-width="1.6"/>` : `<path d="M -3 -1 V -3.5 A 3 3 0 0 1 3 -3.5 V -1" fill="none" stroke="${color}" stroke-width="1.6"/>`;
+    return `<g transform="translate(${x} ${y})"><circle r="11" fill="transparent"/><rect x="-5" y="-1" width="10" height="8" rx="1.5" fill="${color}"/>${shackle}</g>`;
   }
   function renderProposal(pr) {
     const cells = pr.run.cells;
@@ -908,6 +938,9 @@
       this.proposals = [];
       /** Leertaste wurde während des Haltens zum Verschieben benutzt */
       this.spacePanned = false;
+      /** Rechteck-Modus: Schloss aufgesperrt → Rahmen auch links/oben veränderbar */
+      this.frameUnlocked = false;
+      this.lockHover = false;
       // =====================================================================
       // PanelHost
       // =====================================================================
@@ -979,9 +1012,13 @@
       if (this.drag?.kind === "frame") framePreview = this.drag.frame;
       else if (rect2 && preview?.ok) {
         const g = { ...this.p, words: [...this.p.words, { ...preview.shape, id: "_", text: "" }] };
-        const m = minFrame(g);
-        if (m.rows > this.p.frame.rows || m.cols > this.p.frame.cols) {
-          framePreview = { rows: Math.max(m.rows, this.p.frame.rows), cols: Math.max(m.cols, this.p.frame.cols) };
+        const b = wordBounds(g);
+        const top = Math.min(0, b.minR);
+        const left = Math.min(0, b.minC);
+        const bottom = Math.max(this.p.frame.rows, b.maxR + 1);
+        const right = Math.max(this.p.frame.cols, b.maxC + 1);
+        if (top < 0 || left < 0 || bottom > this.p.frame.rows || right > this.p.frame.cols) {
+          framePreview = { top, left, rows: bottom - top, cols: right - left };
         }
       }
       const reason = this.drag && (this.drag.kind === "create" || this.drag.kind === "length") ? this.drag.result?.reason : void 0;
@@ -997,6 +1034,7 @@
         proposals: this.proposals,
         framePreview,
         frameFlash: reason === FRAME_FIXED_MSG,
+        frameUnlocked: this.frameUnlocked,
         showFrameHandles: !this.entry && this.drag?.kind !== "create"
       });
       this.applyTransform();
@@ -1159,10 +1197,19 @@
       }
       if (e.button !== 0) return;
       const wpt = this.toWorld(e.clientX, e.clientY);
+      if (this.p.mode === "rect" && !this.entry && this.lockHit(wpt)) {
+        this.frameUnlocked = !this.frameUnlocked;
+        this.flash(
+          this.frameUnlocked ? "Rahmen entsperrt: jetzt auch links und oben ver\xE4nderbar. Klick aufs Schloss sperrt wieder." : "Rahmen gesperrt: links und oben fix",
+          4e3
+        );
+        this.render();
+        return;
+      }
       if (!this.entry) {
         const edge = this.frameHandleAt(wpt);
         if (edge) {
-          this.drag = { kind: "frame", edge, frame: { ...this.p.frame } };
+          this.drag = { kind: "frame", edge, frame: { top: 0, left: 0, ...this.p.frame } };
           svg.setPointerCapture(e.pointerId);
           return;
         }
@@ -1220,11 +1267,17 @@
       }
       if (d.kind === "frame") {
         const wpt = this.toWorld(e.clientX, e.clientY);
-        const min = this.p.mode === "rect" ? minFrame(this.p) : { rows: 1, cols: 1 };
-        const f = { ...this.p.frame };
-        if (d.edge !== "bottom") f.cols = clamp(Math.round(wpt.x / CELL), Math.max(3, min.cols), 80);
-        if (d.edge !== "right") f.rows = clamp(Math.round(wpt.y / CELL), Math.max(3, min.rows), 80);
-        if (f.rows !== d.frame.rows || f.cols !== d.frame.cols) {
+        const gx = Math.round(wpt.x / CELL);
+        const gy = Math.round(wpt.y / CELL);
+        const b = this.p.mode === "rect" ? wordBounds(this.p) : null;
+        let top = 0, left = 0, bottom = this.p.frame.rows, right = this.p.frame.cols;
+        const e2 = d.edge;
+        if (e2 === "right" || e2 === "corner") right = clamp(gx, Math.max(left + 3, b ? b.maxC + 1 : -Infinity), left + 80);
+        if (e2 === "bottom" || e2 === "corner") bottom = clamp(gy, Math.max(top + 3, b ? b.maxR + 1 : -Infinity), top + 80);
+        if (e2 === "left" || e2 === "topleft") left = clamp(gx, right - 80, Math.min(right - 3, b ? b.minC : Infinity));
+        if (e2 === "top" || e2 === "topleft") top = clamp(gy, bottom - 80, Math.min(bottom - 3, b ? b.minR : Infinity));
+        const f = { top, left, rows: bottom - top, cols: right - left };
+        if (f.rows !== d.frame.rows || f.cols !== d.frame.cols || f.top !== d.frame.top || f.left !== d.frame.left) {
           d.frame = f;
           this.showHint(`Rahmen ${f.cols} \xD7 ${f.rows}`);
           this.render();
@@ -1239,7 +1292,7 @@
         const len = Math.max(1, (w.dir === "across" ? cell2.c - s.c : cell2.r - s.r) + 1);
         if (d.shape?.length !== len) {
           d.shape = { clue: w.clue, start: w.start, dir: w.dir, length: len, id: w.id };
-          d.result = checkPlacement(this.p, d.shape);
+          d.result = checkPlacement(this.p, d.shape, { frameUnlocked: this.frameUnlocked });
           this.showDragStatus(d.result);
           this.render();
         }
@@ -1259,7 +1312,7 @@
           d.firstStep = Math.abs(dc) >= Math.abs(dr) ? dc > 0 ? "right" : "left" : dr > 0 ? "below" : "above";
         }
         d.shape = gestureToShape(d, dr, dc);
-        d.result = checkPlacement(this.p, d.shape);
+        d.result = checkPlacement(this.p, d.shape, { frameUnlocked: this.frameUnlocked });
       }
       const newKey = d.shape ? `${d.shape.start}${d.shape.dir}${d.shape.length}` : "";
       if (newKey !== prevKey) {
@@ -1278,9 +1331,11 @@
         return;
       }
       if (d.kind === "frame") {
-        if (d.frame.rows !== this.p.frame.rows || d.frame.cols !== this.p.frame.cols) {
+        const f = d.frame;
+        if (f.rows !== this.p.frame.rows || f.cols !== this.p.frame.cols || f.top || f.left) {
           this.history.record(this.p);
-          this.p.frame = d.frame;
+          this.shiftContent(-f.top, -f.left);
+          this.p.frame = { rows: f.rows, cols: f.cols };
           this.changed();
         } else this.render();
         this.showHint();
@@ -1292,7 +1347,7 @@
           this.history.record(this.p);
           findWord(this.p, d.wordId).length = d.shape.length;
           pruneLetters(this.p);
-          if (this.p.mode === "rect") growFrame(this.p);
+          this.normalizeRect();
           this.autoClue();
           this.showHint();
           this.changed();
@@ -1336,9 +1391,20 @@
       const sel = findWord(this.p, this.selWordId);
       const cv = this.el.canvas;
       if (!this.entry) {
-        const edge = this.frameHandleAt(this.toWorld(e.clientX, e.clientY));
+        const wpt = this.toWorld(e.clientX, e.clientY);
+        if (this.p.mode === "rect" && this.lockHit(wpt)) {
+          cv.dataset.hover = "clue";
+          this.showHint(this.frameUnlocked ? "Klick: Rahmen wieder sperren (links/oben fix)" : "Klick: Rahmen entsperren, um ihn auch links/oben zu ver\xE4ndern");
+          this.lockHover = true;
+          return;
+        }
+        if (this.lockHover) {
+          this.lockHover = false;
+          this.showHint();
+        }
+        const edge = this.frameHandleAt(wpt);
         if (edge) {
-          cv.dataset.hover = edge === "right" ? "resize-x" : edge === "bottom" ? "resize-y" : "resize-xy";
+          cv.dataset.hover = edge === "right" || edge === "left" ? "resize-x" : edge === "bottom" || edge === "top" ? "resize-y" : "resize-xy";
           return;
         }
       }
@@ -1376,7 +1442,7 @@
       this.history.record(this.p);
       const w = { id: uid(), clue: shape.clue, start: shape.start, dir: shape.dir, length: shape.length, text: "" };
       this.p.words.push(w);
-      if (this.p.mode === "rect") growFrame(this.p);
+      this.normalizeRect();
       this.selWordId = w.id;
       this.cursor = null;
       this.entry = { wordId: w.id, isNew: true, phase: "clue", fixed: fixedIndices(this.p, w) };
@@ -1806,15 +1872,8 @@
       this.history.record(this.p);
       this.p.mode = mode;
       if (mode === "rect") {
-        const b = contentBounds(this.p);
-        const dr = Math.max(0, -b.minR);
-        const dc = Math.max(0, -b.minC);
-        if (dr || dc) {
-          translate(this.p, dr, dc);
-          this.view.tx -= dc * CELL * this.view.s;
-          this.view.ty -= dr * CELL * this.view.s;
-        }
-        growFrame(this.p);
+        this.frameUnlocked = false;
+        this.normalizeRect();
         this.flash("Rechteck-R\xE4tsel: Rahmen links und oben fix, nach rechts und unten erweiterbar");
       } else {
         this.flash("Freies R\xE4tsel: Der Rahmen dient nur zur Orientierung");
@@ -1822,9 +1881,33 @@
       this.changed();
     }
     /** Welcher Rahmen-Anfasser liegt unter dem Mauszeiger? */
+    lockHit(wpt) {
+      return Math.hypot(wpt.x - LOCK_POS.x, wpt.y - LOCK_POS.y) <= Math.max(11, 14 / this.view.s);
+    }
+    /** Inhalt verschieben und die Ansicht mitziehen, damit optisch nichts springt. */
+    shiftContent(dr, dc) {
+      if (!dr && !dc) return;
+      translate(this.p, dr, dc);
+      this.view.tx -= dc * CELL * this.view.s;
+      this.view.ty -= dr * CELL * this.view.s;
+      if (this.cursor) this.cursor = { r: this.cursor.r + dr, c: this.cursor.c + dc };
+    }
+    /** Rechteck-Modus nach einer Änderung: nichts links/oberhalb, Rahmen umfasst alles. */
+    normalizeRect() {
+      if (this.p.mode !== "rect") return;
+      const b = wordBounds(this.p);
+      if (b) {
+        const dr = Math.max(0, -b.minR);
+        const dc = Math.max(0, -b.minC);
+        this.shiftContent(dr, dc);
+        this.p.frame = { rows: this.p.frame.rows + dr, cols: this.p.frame.cols + dc };
+      }
+      growFrame(this.p);
+    }
     frameHandleAt(wpt) {
       const hit = Math.max(9, 13 / this.view.s);
-      for (const h of frameHandles(this.p.frame)) {
+      const unlocked = this.p.mode === "rect" && this.frameUnlocked;
+      for (const h of frameHandles({ top: 0, left: 0, ...this.p.frame }, unlocked)) {
         if (Math.abs(wpt.x - h.x) <= hit && Math.abs(wpt.y - h.y) <= hit) return h.edge;
       }
       return null;

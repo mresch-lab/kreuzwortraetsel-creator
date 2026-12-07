@@ -12,7 +12,6 @@ import {
   startPos,
   wordCells,
   wordsAtClue,
-  type Frame,
   type Pos,
   type Puzzle,
   type Word,
@@ -47,6 +46,18 @@ export interface Preview {
   badCells: Pos[];
 }
 
+export interface FrameBox {
+  top: number;
+  left: number;
+  rows: number;
+  cols: number;
+}
+
+export type FrameEdge = 'right' | 'bottom' | 'corner' | 'left' | 'top' | 'topleft';
+
+/** Position des Schlosses (Weltkoordinaten, links oberhalb der Rahmenecke). */
+export const LOCK_POS = { x: -15, y: -15 };
+
 /** Offene Reihe mit vorgeschlagenem Fragekästchen (oder null, wenn keins passt) */
 export interface Proposal {
   run: Run;
@@ -65,8 +76,10 @@ export interface RenderInput {
   /** Rechteck-Hilfe Fortschritt: leere Felder im Rahmen */
   holes: Pos[] | null;
   proposals: Proposal[];
-  /** neue Rahmengröße während des Ziehens */
-  framePreview: Frame | null;
+  /** neuer Rahmen während des Ziehens (top/left < 0 = nach links/oben erweitert) */
+  framePreview: FrameBox | null;
+  /** Rechteck-Modus: Schloss offen → Rahmen auch links/oben veränderbar */
+  frameUnlocked: boolean;
   /** linke/obere Rahmenkante aufleuchten lassen (Versuch, dort hinauszuziehen) */
   frameFlash: boolean;
   showFrameHandles: boolean;
@@ -163,15 +176,21 @@ export function renderWorld(inp: RenderInput): string {
   return out.join('');
 }
 
-/** Rahmenanfasser (Weltkoordinaten): nur rechts, unten und Ecke. */
-export function frameHandles(f: Frame): { edge: 'right' | 'bottom' | 'corner'; x: number; y: number }[] {
-  const W = f.cols * CELL;
-  const H = f.rows * CELL;
-  return [
-    { edge: 'right', x: W, y: H / 2 },
-    { edge: 'bottom', x: W / 2, y: H },
-    { edge: 'corner', x: W, y: H },
+/** Rahmenanfasser (Weltkoordinaten): rechts, unten, Ecke – entsperrt zusätzlich links, oben. */
+export function frameHandles(f: FrameBox, unlocked: boolean): { edge: FrameEdge; x: number; y: number }[] {
+  const L = f.left * CELL;
+  const T = f.top * CELL;
+  const R = (f.left + f.cols) * CELL;
+  const B = (f.top + f.rows) * CELL;
+  const hs: { edge: FrameEdge; x: number; y: number }[] = [
+    { edge: 'right', x: R, y: (T + B) / 2 },
+    { edge: 'bottom', x: (L + R) / 2, y: B },
+    { edge: 'corner', x: R, y: B },
   ];
+  if (unlocked) {
+    hs.push({ edge: 'left', x: L, y: (T + B) / 2 }, { edge: 'top', x: (L + R) / 2, y: T }, { edge: 'topleft', x: L, y: T });
+  }
+  return hs;
 }
 
 function renderFrame(p: Puzzle, inp: RenderInput): string {
@@ -179,39 +198,50 @@ function renderFrame(p: Puzzle, inp: RenderInput): string {
   const W = p.frame.cols * CELL;
   const H = p.frame.rows * CELL;
   const rectMode = p.mode === 'rect';
+  const locked = rectMode && !inp.frameUnlocked;
   if (rectMode) {
     out.push(`<rect x="0" y="0" width="${W}" height="${H}" fill="none" stroke="${COLOR.frame}" stroke-width="3" pointer-events="none"/>`);
-    // links und oben fix: Kanten doppelt so kräftig + Schloss in der Ecke
-    const fixColor = inp.frameFlash ? COLOR.warn : COLOR.frame;
-    // nach außen versetzt, damit die Kante nicht in die Felder ragt
-    const o = inp.frameFlash ? 2.5 : 1.5;
-    out.push(`<path d="M ${-o} ${H + 1.5} L ${-o} ${-o} L ${W + 1.5} ${-o}" fill="none" stroke="${fixColor}" stroke-width="${inp.frameFlash ? 7 : 5}" stroke-linecap="square" pointer-events="none"/>`);
-    out.push(lockIcon(-15, -15, fixColor));
+    if (locked) {
+      // links und oben fix: kräftige Kante, nach außen versetzt, damit sie nicht in die Felder ragt
+      const fixColor = inp.frameFlash ? COLOR.warn : COLOR.frame;
+      const o = inp.frameFlash ? 2.5 : 1.5;
+      out.push(`<path d="M ${-o} ${H + 1.5} L ${-o} ${-o} L ${W + 1.5} ${-o}" fill="none" stroke="${fixColor}" stroke-width="${inp.frameFlash ? 7 : 5}" stroke-linecap="square" pointer-events="none"/>`);
+    }
+    out.push(lockIcon(LOCK_POS.x, LOCK_POS.y, !locked, locked ? (inp.frameFlash ? COLOR.warn : COLOR.frame) : COLOR.accent));
   } else {
     // freies Rätsel: Rahmen nur zur Orientierung
     out.push(`<rect x="0" y="0" width="${W}" height="${H}" fill="none" stroke="${COLOR.frame}" stroke-width="1.5" stroke-dasharray="8 6" opacity="0.55" pointer-events="none"/>`);
   }
   if (inp.framePreview) {
     const f = inp.framePreview;
-    out.push(`<rect x="0" y="0" width="${f.cols * CELL}" height="${f.rows * CELL}" fill="none" stroke="${COLOR.accent}" stroke-width="2.5" stroke-dasharray="9 6" pointer-events="none"/>`);
-    out.push(`<g pointer-events="none"><rect x="${f.cols * CELL - 64}" y="${f.rows * CELL + 8}" width="64" height="20" rx="10" fill="${COLOR.accent}"/><text x="${f.cols * CELL - 32}" y="${f.rows * CELL + 18.5}" font-family="${esc(LETTER_FONT)}" font-size="11" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="central">${f.cols} × ${f.rows}</text></g>`);
+    const x = f.left * CELL;
+    const y = f.top * CELL;
+    const w = f.cols * CELL;
+    const h = f.rows * CELL;
+    out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="none" stroke="${COLOR.accent}" stroke-width="2.5" stroke-dasharray="9 6" pointer-events="none"/>`);
+    out.push(`<g pointer-events="none"><rect x="${x + w - 64}" y="${y + h + 8}" width="64" height="20" rx="10" fill="${COLOR.accent}"/><text x="${x + w - 32}" y="${y + h + 18.5}" font-family="${esc(LETTER_FONT)}" font-size="11" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="central">${f.cols} × ${f.rows}</text></g>`);
   }
   if (inp.showFrameHandles) {
-    for (const h of frameHandles(inp.framePreview ?? p.frame)) {
+    const box = inp.framePreview ?? { top: 0, left: 0, rows: p.frame.rows, cols: p.frame.cols };
+    for (const h of frameHandles(box, rectMode && inp.frameUnlocked)) {
+      const st = `fill="#fff" stroke="${COLOR.frame}" stroke-width="2"`;
       out.push(
-        h.edge === 'corner'
-          ? `<rect class="frame-handle" x="${h.x - 6}" y="${h.y - 6}" width="12" height="12" rx="3" fill="#fff" stroke="${COLOR.frame}" stroke-width="2"/>`
-          : h.edge === 'right'
-            ? `<rect class="frame-handle" x="${h.x - 4.5}" y="${h.y - 14}" width="9" height="28" rx="4.5" fill="#fff" stroke="${COLOR.frame}" stroke-width="2"/>`
-            : `<rect class="frame-handle" x="${h.x - 14}" y="${h.y - 4.5}" width="28" height="9" rx="4.5" fill="#fff" stroke="${COLOR.frame}" stroke-width="2"/>`,
+        h.edge === 'corner' || h.edge === 'topleft'
+          ? `<rect x="${h.x - 6}" y="${h.y - 6}" width="12" height="12" rx="3" ${st}/>`
+          : h.edge === 'right' || h.edge === 'left'
+            ? `<rect x="${h.x - 4.5}" y="${h.y - 14}" width="9" height="28" rx="4.5" ${st}/>`
+            : `<rect x="${h.x - 14}" y="${h.y - 4.5}" width="28" height="9" rx="4.5" ${st}/>`,
       );
     }
   }
   return out.join('');
 }
 
-function lockIcon(x: number, y: number, color: string): string {
-  return `<g pointer-events="none" transform="translate(${x} ${y})"><title>Rahmen links und oben fix</title><rect x="-5" y="-1" width="10" height="8" rx="1.5" fill="${color}"/><path d="M -3 -1 V -3.5 A 3 3 0 0 1 3 -3.5 V -1" fill="none" stroke="${color}" stroke-width="1.6"/></g>`;
+function lockIcon(x: number, y: number, open: boolean, color: string): string {
+  const shackle = open
+    ? `<path d="M -3 -1 V -5 A 3 3 0 0 1 3 -5 V -4" fill="none" stroke="${color}" stroke-width="1.6"/>`
+    : `<path d="M -3 -1 V -3.5 A 3 3 0 0 1 3 -3.5 V -1" fill="none" stroke="${color}" stroke-width="1.6"/>`;
+  return `<g transform="translate(${x} ${y})"><circle r="11" fill="transparent"/><rect x="-5" y="-1" width="10" height="8" rx="1.5" fill="${color}"/>${shackle}</g>`;
 }
 
 function renderProposal(pr: Proposal): string {

@@ -18,6 +18,7 @@ import {
   wordCells,
   wordsAtClue,
   growFrame,
+  wordBounds,
   minFrame,
   translate,
   FRAME_FIXED_MSG,
@@ -33,7 +34,7 @@ import {
 import { History } from '../core/history';
 import { clueOptions, frameStats, openRuns, type FrameStats, type Run } from '../core/analysis';
 import { CELL, fitClue, isSplit, wordIssues } from './layout';
-import { frameHandles, gridPatternDefs, handlePos, renderWorld, type Preview, type Proposal } from './render';
+import { LOCK_POS, frameHandles, gridPatternDefs, handlePos, renderWorld, type FrameBox, type FrameEdge, type Preview, type Proposal } from './render';
 import { Panel, type PanelHost } from './panel';
 import { downloadPuzzle, loadPuzzle, loadSettings, readPuzzleFile, savePuzzle, saveSettings, type Settings } from './storage';
 
@@ -67,7 +68,7 @@ type Drag =
     }
   | { kind: 'pan'; x: number; y: number; tx: number; ty: number }
   | { kind: 'length'; wordId: string; shape: WordShape | null; result: PlacementResult | null }
-  | { kind: 'frame'; edge: 'right' | 'bottom' | 'corner'; frame: Frame };
+  | { kind: 'frame'; edge: FrameEdge; frame: FrameBox };
 
 /** Boolesche Einstellungen, die per Schalter (data-setting) geändert werden. */
 type BoolSetting = 'validate' | 'progress' | 'openRuns' | 'autoClue';
@@ -110,6 +111,9 @@ export class Editor implements PanelHost {
   private proposals: Proposal[] = [];
   /** Leertaste wurde während des Haltens zum Verschieben benutzt */
   private spacePanned = false;
+  /** Rechteck-Modus: Schloss aufgesperrt → Rahmen auch links/oben veränderbar */
+  private frameUnlocked = false;
+  private lockHover = false;
 
   constructor(private el: Elements) {
     this.p = loadPuzzle() ?? newPuzzle(DEFAULT_ROWS, DEFAULT_COLS);
@@ -151,13 +155,17 @@ export class Editor implements PanelHost {
         : [];
     const stats = rect && this.settings.progress ? frameStats(this.p) : null;
     // Rahmen-Vorschau: beim Ziehen am Rahmen oder wenn ein Wort rechts/unten hinausragt
-    let framePreview: Frame | null = null;
+    let framePreview: FrameBox | null = null;
     if (this.drag?.kind === 'frame') framePreview = this.drag.frame;
     else if (rect && preview?.ok) {
       const g = { ...this.p, words: [...this.p.words, { ...preview.shape, id: '_', text: '' }] };
-      const m = minFrame(g);
-      if (m.rows > this.p.frame.rows || m.cols > this.p.frame.cols) {
-        framePreview = { rows: Math.max(m.rows, this.p.frame.rows), cols: Math.max(m.cols, this.p.frame.cols) };
+      const b = wordBounds(g)!;
+      const top = Math.min(0, b.minR);
+      const left = Math.min(0, b.minC);
+      const bottom = Math.max(this.p.frame.rows, b.maxR + 1);
+      const right = Math.max(this.p.frame.cols, b.maxC + 1);
+      if (top < 0 || left < 0 || bottom > this.p.frame.rows || right > this.p.frame.cols) {
+        framePreview = { top, left, rows: bottom - top, cols: right - left };
       }
     }
     const reason =
@@ -174,6 +182,7 @@ export class Editor implements PanelHost {
       proposals: this.proposals,
       framePreview,
       frameFlash: reason === FRAME_FIXED_MSG,
+      frameUnlocked: this.frameUnlocked,
       showFrameHandles: !this.entry && this.drag?.kind !== 'create',
     });
     this.applyTransform();
@@ -358,11 +367,24 @@ export class Editor implements PanelHost {
     if (e.button !== 0) return;
     const wpt = this.toWorld(e.clientX, e.clientY);
 
-    // Rahmen-Anfasser (rechts / unten / Ecke)
+    // Schloss: Rahmen auf-/zusperren
+    if (this.p.mode === 'rect' && !this.entry && this.lockHit(wpt)) {
+      this.frameUnlocked = !this.frameUnlocked;
+      this.flash(
+        this.frameUnlocked
+          ? 'Rahmen entsperrt: jetzt auch links und oben veränderbar. Klick aufs Schloss sperrt wieder.'
+          : 'Rahmen gesperrt: links und oben fix',
+        4000,
+      );
+      this.render();
+      return;
+    }
+
+    // Rahmen-Anfasser
     if (!this.entry) {
       const edge = this.frameHandleAt(wpt);
       if (edge) {
-        this.drag = { kind: 'frame', edge, frame: { ...this.p.frame } };
+        this.drag = { kind: 'frame', edge, frame: { top: 0, left: 0, ...this.p.frame } };
         svg.setPointerCapture(e.pointerId);
         return;
       }
@@ -426,11 +448,18 @@ export class Editor implements PanelHost {
     }
     if (d.kind === 'frame') {
       const wpt = this.toWorld(e.clientX, e.clientY);
-      const min = this.p.mode === 'rect' ? minFrame(this.p) : { rows: 1, cols: 1 };
-      const f = { ...this.p.frame };
-      if (d.edge !== 'bottom') f.cols = clamp(Math.round(wpt.x / CELL), Math.max(3, min.cols), 80);
-      if (d.edge !== 'right') f.rows = clamp(Math.round(wpt.y / CELL), Math.max(3, min.rows), 80);
-      if (f.rows !== d.frame.rows || f.cols !== d.frame.cols) {
+      const gx = Math.round(wpt.x / CELL);
+      const gy = Math.round(wpt.y / CELL);
+      // im Rechteck-Modus nie kleiner als der Inhalt
+      const b = this.p.mode === 'rect' ? wordBounds(this.p) : null;
+      let top = 0, left = 0, bottom = this.p.frame.rows, right = this.p.frame.cols;
+      const e2 = d.edge;
+      if (e2 === 'right' || e2 === 'corner') right = clamp(gx, Math.max(left + 3, b ? b.maxC + 1 : -Infinity), left + 80);
+      if (e2 === 'bottom' || e2 === 'corner') bottom = clamp(gy, Math.max(top + 3, b ? b.maxR + 1 : -Infinity), top + 80);
+      if (e2 === 'left' || e2 === 'topleft') left = clamp(gx, right - 80, Math.min(right - 3, b ? b.minC : Infinity));
+      if (e2 === 'top' || e2 === 'topleft') top = clamp(gy, bottom - 80, Math.min(bottom - 3, b ? b.minR : Infinity));
+      const f: FrameBox = { top, left, rows: bottom - top, cols: right - left };
+      if (f.rows !== d.frame.rows || f.cols !== d.frame.cols || f.top !== d.frame.top || f.left !== d.frame.left) {
         d.frame = f;
         this.showHint(`Rahmen ${f.cols} × ${f.rows}`);
         this.render();
@@ -445,7 +474,7 @@ export class Editor implements PanelHost {
       const len = Math.max(1, (w.dir === 'across' ? cell.c - s.c : cell.r - s.r) + 1);
       if (d.shape?.length !== len) {
         d.shape = { clue: w.clue, start: w.start, dir: w.dir, length: len, id: w.id };
-        d.result = checkPlacement(this.p, d.shape);
+        d.result = checkPlacement(this.p, d.shape, { frameUnlocked: this.frameUnlocked });
         this.showDragStatus(d.result);
         this.render();
       }
@@ -466,7 +495,7 @@ export class Editor implements PanelHost {
         d.firstStep = Math.abs(dc) >= Math.abs(dr) ? (dc > 0 ? 'right' : 'left') : dr > 0 ? 'below' : 'above';
       }
       d.shape = gestureToShape(d, dr, dc);
-      d.result = checkPlacement(this.p, d.shape);
+      d.result = checkPlacement(this.p, d.shape, { frameUnlocked: this.frameUnlocked });
     }
     const newKey = d.shape ? `${d.shape.start}${d.shape.dir}${d.shape.length}` : '';
     if (newKey !== prevKey) {
@@ -486,9 +515,12 @@ export class Editor implements PanelHost {
       return;
     }
     if (d.kind === 'frame') {
-      if (d.frame.rows !== this.p.frame.rows || d.frame.cols !== this.p.frame.cols) {
+      const f = d.frame;
+      if (f.rows !== this.p.frame.rows || f.cols !== this.p.frame.cols || f.top || f.left) {
         this.history.record(this.p);
-        this.p.frame = d.frame;
+        // links/oben erweitert oder verkleinert: Inhalt verschieben, damit der Rahmen bei 0,0 beginnt
+        this.shiftContent(-f.top, -f.left);
+        this.p.frame = { rows: f.rows, cols: f.cols };
         this.changed();
       } else this.render();
       this.showHint();
@@ -500,7 +532,7 @@ export class Editor implements PanelHost {
         this.history.record(this.p);
         findWord(this.p, d.wordId)!.length = d.shape.length;
         pruneLetters(this.p);
-        if (this.p.mode === 'rect') growFrame(this.p);
+        this.normalizeRect();
         this.autoClue();
         this.showHint();
         this.changed();
@@ -550,9 +582,20 @@ export class Editor implements PanelHost {
     const sel = findWord(this.p, this.selWordId);
     const cv = this.el.canvas;
     if (!this.entry) {
-      const edge = this.frameHandleAt(this.toWorld(e.clientX, e.clientY));
+      const wpt = this.toWorld(e.clientX, e.clientY);
+      if (this.p.mode === 'rect' && this.lockHit(wpt)) {
+        cv.dataset.hover = 'clue';
+        this.showHint(this.frameUnlocked ? 'Klick: Rahmen wieder sperren (links/oben fix)' : 'Klick: Rahmen entsperren, um ihn auch links/oben zu verändern');
+        this.lockHover = true;
+        return;
+      }
+      if (this.lockHover) {
+        this.lockHover = false;
+        this.showHint();
+      }
+      const edge = this.frameHandleAt(wpt);
       if (edge) {
-        cv.dataset.hover = edge === 'right' ? 'resize-x' : edge === 'bottom' ? 'resize-y' : 'resize-xy';
+        cv.dataset.hover = edge === 'right' || edge === 'left' ? 'resize-x' : edge === 'bottom' || edge === 'top' ? 'resize-y' : 'resize-xy';
         return;
       }
     }
@@ -593,7 +636,7 @@ export class Editor implements PanelHost {
     this.history.record(this.p);
     const w: Word = { id: uid(), clue: shape.clue, start: shape.start, dir: shape.dir, length: shape.length, text: '' };
     this.p.words.push(w);
-    if (this.p.mode === 'rect') growFrame(this.p);
+    this.normalizeRect();
     this.selWordId = w.id;
     this.cursor = null;
     this.entry = { wordId: w.id, isNew: true, phase: 'clue', fixed: fixedIndices(this.p, w) };
@@ -1017,16 +1060,8 @@ export class Editor implements PanelHost {
     this.p.mode = mode;
     if (mode === 'rect') {
       // Rechteck: nichts darf links/oberhalb liegen → bei Bedarf alles verschieben
-      const b = contentBounds(this.p);
-      const dr = Math.max(0, -b.minR);
-      const dc = Math.max(0, -b.minC);
-      if (dr || dc) {
-        translate(this.p, dr, dc);
-        // Ansicht mitschieben, damit nichts springt
-        this.view.tx -= dc * CELL * this.view.s;
-        this.view.ty -= dr * CELL * this.view.s;
-      }
-      growFrame(this.p);
+      this.frameUnlocked = false;
+      this.normalizeRect();
       this.flash('Rechteck-Rätsel: Rahmen links und oben fix, nach rechts und unten erweiterbar');
     } else {
       this.flash('Freies Rätsel: Der Rahmen dient nur zur Orientierung');
@@ -1035,9 +1070,37 @@ export class Editor implements PanelHost {
   }
 
   /** Welcher Rahmen-Anfasser liegt unter dem Mauszeiger? */
-  private frameHandleAt(wpt: { x: number; y: number }): 'right' | 'bottom' | 'corner' | null {
+  private lockHit(wpt: { x: number; y: number }): boolean {
+    return Math.hypot(wpt.x - LOCK_POS.x, wpt.y - LOCK_POS.y) <= Math.max(11, 14 / this.view.s);
+  }
+
+  /** Inhalt verschieben und die Ansicht mitziehen, damit optisch nichts springt. */
+  private shiftContent(dr: number, dc: number): void {
+    if (!dr && !dc) return;
+    translate(this.p, dr, dc);
+    this.view.tx -= dc * CELL * this.view.s;
+    this.view.ty -= dr * CELL * this.view.s;
+    if (this.cursor) this.cursor = { r: this.cursor.r + dr, c: this.cursor.c + dc };
+  }
+
+  /** Rechteck-Modus nach einer Änderung: nichts links/oberhalb, Rahmen umfasst alles. */
+  private normalizeRect(): void {
+    if (this.p.mode !== 'rect') return;
+    const b = wordBounds(this.p);
+    if (b) {
+      // ragt etwas links/oben hinaus (nur entsperrt möglich): Rahmen dort erweitern
+      const dr = Math.max(0, -b.minR);
+      const dc = Math.max(0, -b.minC);
+      this.shiftContent(dr, dc);
+      this.p.frame = { rows: this.p.frame.rows + dr, cols: this.p.frame.cols + dc };
+    }
+    growFrame(this.p);
+  }
+
+  private frameHandleAt(wpt: { x: number; y: number }): FrameEdge | null {
     const hit = Math.max(9, 13 / this.view.s);
-    for (const h of frameHandles(this.p.frame)) {
+    const unlocked = this.p.mode === 'rect' && this.frameUnlocked;
+    for (const h of frameHandles({ top: 0, left: 0, ...this.p.frame }, unlocked)) {
       if (Math.abs(wpt.x - h.x) <= hit && Math.abs(wpt.y - h.y) <= hit) return h.edge;
     }
     return null;

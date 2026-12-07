@@ -17,6 +17,8 @@ Zielgruppe: allgemein, alle Kreuzworträtsel-Fans. Später eventuell Teil einer 
   - **Rechteck-Rätsel**: fester Rahmen, **links und oben fix** (Schloss-Symbol, Kante leuchtet bei Versuch auf),
     nach rechts und unten erweiterbar – per Anfasser am Rahmen oder automatisch, wenn ein Wort hinausragt.
     Nur hier gibt es die Rechteck-Hilfen.
+  - **Schloss** links oben anklicken entsperrt den Rahmen: dann auch links/oben Anfasser, Wörter dürfen
+    dort hinausragen (Rahmen wächst mit). Erneuter Klick sperrt wieder.
   - Wechsel Frei → Rechteck: Inhalt wird bei Bedarf nach rechts/unten verschoben, Rahmen umfasst alles.
 - Rein textbasiert, keine Bilder in Fragekästchen.
 

@@ -195,7 +195,7 @@ export function translate(p: Puzzle, dr: number, dc: number): void {
  * beim Ändern der Wortlänge verwendet. Mit `cand.id` wird das bestehende
  * Wort selbst ignoriert (Längenänderung).
  */
-export function checkPlacement(p: Puzzle, cand: WordShape): PlacementResult {
+export function checkPlacement(p: Puzzle, cand: WordShape, opts: { frameUnlocked?: boolean } = {}): PlacementResult {
   const bad: Pos[] = [];
   let reason: string | undefined;
   const fail = (msg: string, ...cells: Pos[]) => {
@@ -213,7 +213,7 @@ export function checkPlacement(p: Puzzle, cand: WordShape): PlacementResult {
 
   if (cand.length < 2) fail('Ein Wort braucht mindestens 2 Buchstaben', ...cells);
 
-  if (p.mode === 'rect') {
+  if (p.mode === 'rect' && !opts.frameUnlocked) {
     for (const pos of [cand.clue, ...cells]) {
       if (pos.r < 0 || pos.c < 0) fail(FRAME_FIXED_MSG, pos);
     }
@@ -335,6 +335,21 @@ export interface Bounds {
   maxR: number;
   minC: number;
   maxC: number;
+}
+
+/** Umfasst nur die Felder der Wörter (null, wenn es keine gibt). */
+export function wordBounds(p: Puzzle): Bounds | null {
+  if (!p.words.length) return null;
+  const b: Bounds = { minR: Infinity, minC: Infinity, maxR: -Infinity, maxC: -Infinity };
+  for (const w of p.words) {
+    for (const c of [w.clue, ...wordCells(w)]) {
+      b.minR = Math.min(b.minR, c.r);
+      b.maxR = Math.max(b.maxR, c.r);
+      b.minC = Math.min(b.minC, c.c);
+      b.maxC = Math.max(b.maxC, c.c);
+    }
+  }
+  return b;
 }
 
 /** Umfasst Rahmen und alle Felder. */
