@@ -14,6 +14,8 @@ const editor = new Editor({
   stats: $('#stats'),
   zoomLabel: $('#zoom-label'),
   panel: $('#panel'),
+  progress: $('#progress'),
+  helpersMenu: $('#helpers-menu'),
   sizeDialog: $('#size-dialog'),
   fileInput: $('#file-input'),
 });

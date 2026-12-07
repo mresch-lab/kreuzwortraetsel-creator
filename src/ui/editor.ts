@@ -17,6 +17,12 @@ import {
   uid,
   wordCells,
   wordsAtClue,
+  growFrame,
+  minFrame,
+  translate,
+  FRAME_FIXED_MSG,
+  type Frame,
+  type Mode,
   type PlacementResult,
   type Pos,
   type Puzzle,
@@ -25,8 +31,9 @@ import {
   type WordShape,
 } from '../core/model';
 import { History } from '../core/history';
+import { clueOptions, frameStats, openRuns, type FrameStats, type Run } from '../core/analysis';
 import { CELL, fitClue, isSplit, wordIssues } from './layout';
-import { gridPatternDefs, handlePos, renderWorld, type Preview } from './render';
+import { frameHandles, gridPatternDefs, handlePos, renderWorld, type Preview, type Proposal } from './render';
 import { Panel, type PanelHost } from './panel';
 import { downloadPuzzle, loadPuzzle, loadSettings, readPuzzleFile, savePuzzle, saveSettings, type Settings } from './storage';
 
@@ -35,6 +42,7 @@ const DEFAULT_ROWS = 20;
 const DEFAULT_COLS = 15;
 const ZOOM_MIN = 0.25;
 const ZOOM_MAX = 5;
+const LETTER_HINT = 'Buchstaben tippen · Leertaste/Tab: Feld überspringen · Shift+Tab: zurück · Enter: fertig · Esc: Wort verwerfen';
 const HINT =
   'Ziehen: Wort anlegen · Klick auf Fragekästchen: auswählen · Doppelklick: Frage bearbeiten · Leertaste + Ziehen: verschieben · Strg + Mausrad: zoomen';
 
@@ -58,7 +66,11 @@ type Drag =
       result: PlacementResult | null;
     }
   | { kind: 'pan'; x: number; y: number; tx: number; ty: number }
-  | { kind: 'length'; wordId: string; shape: WordShape | null; result: PlacementResult | null };
+  | { kind: 'length'; wordId: string; shape: WordShape | null; result: PlacementResult | null }
+  | { kind: 'frame'; edge: 'right' | 'bottom' | 'corner'; frame: Frame };
+
+/** Boolesche Einstellungen, die per Schalter (data-setting) geändert werden. */
+type BoolSetting = 'validate' | 'progress' | 'openRuns' | 'autoClue';
 
 export interface Elements {
   workspace: HTMLElement;
@@ -72,6 +84,8 @@ export interface Elements {
   stats: HTMLElement;
   zoomLabel: HTMLElement;
   panel: HTMLElement;
+  progress: HTMLElement;
+  helpersMenu: HTMLElement;
   sizeDialog: HTMLDialogElement;
   fileInput: HTMLInputElement;
 }
@@ -93,6 +107,9 @@ export class Editor implements PanelHost {
   private saveTimer = 0;
   private panel: Panel;
   private lastClick: { id: string; t: number } | null = null;
+  private proposals: Proposal[] = [];
+  /** Leertaste wurde während des Haltens zum Verschieben benutzt */
+  private spacePanned = false;
 
   constructor(private el: Elements) {
     this.p = loadPuzzle() ?? newPuzzle(DEFAULT_ROWS, DEFAULT_COLS);
@@ -126,6 +143,25 @@ export class Editor implements PanelHost {
     if (this.drag?.kind === 'length' && this.drag.shape && this.drag.result) {
       preview = { shape: this.drag.shape, ok: this.drag.result.ok, badCells: this.drag.result.badCells };
     }
+    const rect = this.p.mode === 'rect';
+    // Rechteck-Hilfen
+    this.proposals =
+      rect && this.settings.openRuns
+        ? openRuns(this.p).map((run: Run) => ({ run, option: clueOptions(this.p, run)[0] ?? null }))
+        : [];
+    const stats = rect && this.settings.progress ? frameStats(this.p) : null;
+    // Rahmen-Vorschau: beim Ziehen am Rahmen oder wenn ein Wort rechts/unten hinausragt
+    let framePreview: Frame | null = null;
+    if (this.drag?.kind === 'frame') framePreview = this.drag.frame;
+    else if (rect && preview?.ok) {
+      const g = { ...this.p, words: [...this.p.words, { ...preview.shape, id: '_', text: '' }] };
+      const m = minFrame(g);
+      if (m.rows > this.p.frame.rows || m.cols > this.p.frame.cols) {
+        framePreview = { rows: Math.max(m.rows, this.p.frame.rows), cols: Math.max(m.cols, this.p.frame.cols) };
+      }
+    }
+    const reason =
+      this.drag && (this.drag.kind === 'create' || this.drag.kind === 'length') ? this.drag.result?.reason : undefined;
     this.el.world.innerHTML = renderWorld({
       p: this.p,
       selWordId: this.selWordId,
@@ -133,10 +169,15 @@ export class Editor implements PanelHost {
       fixedKeys,
       preview,
       validate: this.settings.validate,
-      extend: this.settings.extend,
       showHandle: !!sel && !this.drag && !this.entry,
+      holes: stats?.holes ?? null,
+      proposals: this.proposals,
+      framePreview,
+      frameFlash: reason === FRAME_FIXED_MSG,
+      showFrameHandles: !this.entry && this.drag?.kind !== 'create',
     });
     this.applyTransform();
+    this.updateProgress(stats);
     this.panel.update();
     this.updateChrome();
     if (this.clueOpen) this.positionClueEditor();
@@ -148,8 +189,25 @@ export class Editor implements PanelHost {
     this.el.zoomLabel.textContent = `${Math.round(s * 100)} %`;
   }
 
+  private updateProgress(st: FrameStats | null): void {
+    const el = this.el.progress;
+    el.hidden = !st;
+    if (!st) return;
+    const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0);
+    const open = this.proposals.length;
+    el.innerHTML = `
+      <div class="prog-row"><span>Gefüllt</span><b>${pct(st.filled, st.total)} %</b></div>
+      <div class="prog-bar"><i style="width:${pct(st.filled, st.total)}%"></i></div>
+      <div class="prog-row"><span>Doppelt geprüft</span><b>${pct(st.checked, st.letters)} %</b></div>
+      <div class="prog-row"><span>Löcher</span><b>${st.holes.length}</b></div>
+      ${this.settings.openRuns ? `<div class="prog-row"><span>Offene Reihen</span><b>${open}</b></div>` : ''}`;
+  }
+
   private updateChrome(): void {
     const q = (a: string) => document.querySelector<HTMLButtonElement>(`[data-action="${a}"]`);
+    q('mode-free')!.classList.toggle('on', this.p.mode === 'free');
+    q('mode-rect')!.classList.toggle('on', this.p.mode === 'rect');
+    this.el.helpersMenu.classList.toggle('free-mode', this.p.mode === 'free');
     q('undo')!.disabled = !this.history.canUndo;
     q('redo')!.disabled = !this.history.canRedo;
     q('delete')!.disabled = !this.selWordId;
@@ -251,9 +309,11 @@ export class Editor implements PanelHost {
 
     document.addEventListener('keydown', (e) => this.onKeyDown(e));
     document.addEventListener('keyup', (e) => {
-      if (e.key === ' ') {
+      if (e.key === ' ' && this.spaceDown) {
         this.spaceDown = false;
         this.el.canvas.classList.remove('panning');
+        // kurz angetippt (ohne Verschieben) = Feld überspringen
+        if (!this.spacePanned && this.cursor) this.skip(1);
       }
     });
 
@@ -271,13 +331,17 @@ export class Editor implements PanelHost {
     );
     document.querySelectorAll<HTMLInputElement>('[data-setting]').forEach((cb) =>
       cb.addEventListener('change', () => {
-        const k = cb.dataset.setting as 'extend' | 'validate';
+        const k = cb.dataset.setting as BoolSetting;
         this.settings[k] = cb.checked;
         saveSettings(this.settings);
         this.render();
       }),
     );
     this.el.fileInput.addEventListener('change', () => this.importFile());
+    document.addEventListener('pointerdown', (e) => {
+      const wrap = this.el.helpersMenu.parentElement!;
+      if (!this.el.helpersMenu.hidden && !wrap.contains(e.target as Node)) this.el.helpersMenu.hidden = true;
+    });
   }
 
   private onPointerDown(e: PointerEvent): void {
@@ -286,12 +350,23 @@ export class Editor implements PanelHost {
     if (e.button === 1 || (e.button === 0 && this.spaceDown)) {
       e.preventDefault();
       this.drag = { kind: 'pan', x: e.clientX, y: e.clientY, tx: this.view.tx, ty: this.view.ty };
+      if (this.spaceDown) this.spacePanned = true;
       svg.setPointerCapture(e.pointerId);
       this.el.canvas.classList.add('panning');
       return;
     }
     if (e.button !== 0) return;
     const wpt = this.toWorld(e.clientX, e.clientY);
+
+    // Rahmen-Anfasser (rechts / unten / Ecke)
+    if (!this.entry) {
+      const edge = this.frameHandleAt(wpt);
+      if (edge) {
+        this.drag = { kind: 'frame', edge, frame: { ...this.p.frame } };
+        svg.setPointerCapture(e.pointerId);
+        return;
+      }
+    }
 
     // Längen-Anfasser
     const sel = findWord(this.p, this.selWordId);
@@ -305,9 +380,18 @@ export class Editor implements PanelHost {
       }
     }
 
+    const cell = this.toCell(e.clientX, e.clientY);
+    // Während der Eingabe eines neuen Wortes: Klick in dieses Wort setzt nur den Cursor
+    if (this.entry?.isNew && this.entry.phase === 'letters') {
+      const w = findWord(this.p, this.entry.wordId);
+      if (w && wordCells(w).some((c) => c.r === cell.r && c.c === cell.c)) {
+        this.cursor = cell;
+        this.render();
+        return;
+      }
+    }
     if (this.entry) this.finishEntry();
 
-    const cell = this.toCell(e.clientX, e.clientY);
     const info = buildIndex(this.p).get(posKey(cell));
     if (info && info.letterWords.length) {
       this.placeCursor(cell);
@@ -340,6 +424,19 @@ export class Editor implements PanelHost {
       if (this.clueOpen) this.positionClueEditor();
       return;
     }
+    if (d.kind === 'frame') {
+      const wpt = this.toWorld(e.clientX, e.clientY);
+      const min = this.p.mode === 'rect' ? minFrame(this.p) : { rows: 1, cols: 1 };
+      const f = { ...this.p.frame };
+      if (d.edge !== 'bottom') f.cols = clamp(Math.round(wpt.x / CELL), Math.max(3, min.cols), 80);
+      if (d.edge !== 'right') f.rows = clamp(Math.round(wpt.y / CELL), Math.max(3, min.rows), 80);
+      if (f.rows !== d.frame.rows || f.cols !== d.frame.cols) {
+        d.frame = f;
+        this.showHint(`Rahmen ${f.cols} × ${f.rows}`);
+        this.render();
+      }
+      return;
+    }
     if (d.kind === 'length') {
       const w = findWord(this.p, d.wordId);
       if (!w) return;
@@ -348,7 +445,7 @@ export class Editor implements PanelHost {
       const len = Math.max(1, (w.dir === 'across' ? cell.c - s.c : cell.r - s.r) + 1);
       if (d.shape?.length !== len) {
         d.shape = { clue: w.clue, start: w.start, dir: w.dir, length: len, id: w.id };
-        d.result = checkPlacement(this.p, d.shape, { extend: this.settings.extend });
+        d.result = checkPlacement(this.p, d.shape);
         this.showDragStatus(d.result);
         this.render();
       }
@@ -369,7 +466,7 @@ export class Editor implements PanelHost {
         d.firstStep = Math.abs(dc) >= Math.abs(dr) ? (dc > 0 ? 'right' : 'left') : dr > 0 ? 'below' : 'above';
       }
       d.shape = gestureToShape(d, dr, dc);
-      d.result = checkPlacement(this.p, d.shape, { extend: this.settings.extend });
+      d.result = checkPlacement(this.p, d.shape);
     }
     const newKey = d.shape ? `${d.shape.start}${d.shape.dir}${d.shape.length}` : '';
     if (newKey !== prevKey) {
@@ -388,12 +485,23 @@ export class Editor implements PanelHost {
       this.el.canvas.classList.remove('panning');
       return;
     }
+    if (d.kind === 'frame') {
+      if (d.frame.rows !== this.p.frame.rows || d.frame.cols !== this.p.frame.cols) {
+        this.history.record(this.p);
+        this.p.frame = d.frame;
+        this.changed();
+      } else this.render();
+      this.showHint();
+      return;
+    }
     if (d.kind === 'length') {
       const w = findWord(this.p, d.wordId);
       if (w && d.shape && d.result?.ok && d.shape.length !== w.length) {
         this.history.record(this.p);
         findWord(this.p, d.wordId)!.length = d.shape.length;
         pruneLetters(this.p);
+        if (this.p.mode === 'rect') growFrame(this.p);
+        this.autoClue();
         this.showHint();
         this.changed();
       } else {
@@ -415,7 +523,10 @@ export class Editor implements PanelHost {
         this.select(w?.id ?? null);
         if (isDouble && w) this.openClueEditor(w);
       } else {
-        this.select(null);
+        // Klick auf ein vorgeschlagenes Fragekästchen (offene Reihe)
+        const prop = this.proposals.find((x) => x.option && x.option.clue.r === d.start.r && x.option.clue.c === d.start.c);
+        if (prop?.option) this.createWord(prop.option);
+        else this.select(null);
       }
       return;
     }
@@ -438,6 +549,13 @@ export class Editor implements PanelHost {
     if (this.spaceDown) return;
     const sel = findWord(this.p, this.selWordId);
     const cv = this.el.canvas;
+    if (!this.entry) {
+      const edge = this.frameHandleAt(this.toWorld(e.clientX, e.clientY));
+      if (edge) {
+        cv.dataset.hover = edge === 'right' ? 'resize-x' : edge === 'bottom' ? 'resize-y' : 'resize-xy';
+        return;
+      }
+    }
     if (sel && !this.entry) {
       const wpt = this.toWorld(e.clientX, e.clientY);
       const h = handlePos(sel);
@@ -447,7 +565,9 @@ export class Editor implements PanelHost {
       }
     }
     const info = buildIndex(this.p).get(posKey(this.toCell(e.clientX, e.clientY)));
-    cv.dataset.hover = info?.letterWords.length ? 'letter' : info?.clueWords.length ? 'clue' : 'empty';
+    const cell = this.toCell(e.clientX, e.clientY);
+    const isProp = this.proposals.some((x) => x.option && x.option.clue.r === cell.r && x.option.clue.c === cell.c);
+    cv.dataset.hover = info?.letterWords.length ? 'letter' : info?.clueWords.length || isProp ? 'clue' : 'empty';
   }
 
   private onWheel(e: WheelEvent): void {
@@ -473,6 +593,7 @@ export class Editor implements PanelHost {
     this.history.record(this.p);
     const w: Word = { id: uid(), clue: shape.clue, start: shape.start, dir: shape.dir, length: shape.length, text: '' };
     this.p.words.push(w);
+    if (this.p.mode === 'rect') growFrame(this.p);
     this.selWordId = w.id;
     this.cursor = null;
     this.entry = { wordId: w.id, isNew: true, phase: 'clue', fixed: fixedIndices(this.p, w) };
@@ -619,6 +740,7 @@ export class Editor implements PanelHost {
         return;
       }
       this.cursor = cells[first];
+      this.showHint(LETTER_HINT);
     } else {
       this.cursor = cells[0];
     }
@@ -628,9 +750,44 @@ export class Editor implements PanelHost {
 
   private finishEntry(): void {
     if (this.clueOpen) this.closeClueEditor();
+    const wasNew = !!this.entry?.isNew;
     this.entry = null;
     this.cursor = null;
-    this.render();
+    this.showHint();
+    if (wasNew && this.autoClue()) this.changed();
+    else this.render();
+  }
+
+  /**
+   * Hilfe „Fragekästchen automatisch“: offene Reihen mit genau einem möglichen
+   * Platz bekommen ihr Fragekästchen. Gibt die Anzahl gesetzter Kästchen zurück.
+   */
+  private autoClue(): number {
+    if (this.p.mode !== 'rect' || !this.settings.autoClue) return 0;
+    let n = 0;
+    for (let guard = 0; guard < 50; guard++) {
+      const run = openRuns(this.p).find((r) => clueOptions(this.p, r).length === 1);
+      if (!run) break;
+      const o = clueOptions(this.p, run)[0];
+      this.p.words.push({ id: uid(), clue: o.clue, start: o.start, dir: o.dir, length: o.length, text: '' });
+      growFrame(this.p);
+      n++;
+    }
+    if (n) this.flash(`${n} ${n === 1 ? 'Fragekästchen' : 'Fragekästchen'} automatisch gesetzt – Frage fehlt noch`);
+    return n;
+  }
+
+  /** Feld überspringen (Leertaste/Tab) bzw. zurück (Shift+Tab). */
+  private skip(step: 1 | -1): void {
+    const w = findWord(this.p, this.selWordId);
+    if (!w || !this.cursor) return;
+    const cells = wordCells(w);
+    const i = cells.findIndex((c) => posKey(c) === posKey(this.cursor!));
+    const j = this.nextIndex(w, i, step);
+    if (j !== null) {
+      this.cursor = cells[j];
+      this.render();
+    }
   }
 
   /** Esc während des Anlegens: neues Wort komplett verwerfen. */
@@ -654,18 +811,33 @@ export class Editor implements PanelHost {
       const i = cells.findIndex((c) => posKey(c) === posKey(this.cursor!));
       if (i < 0) return;
       setLetter(this.p, cells[i], ch);
-      const j = this.nextIndex(w, i, +1);
+      // Beim Anlegen: weiter zum nächsten noch leeren Feld (Lücken füllen überschreibt nichts)
+      const j = this.entry?.isNew ? this.nextEmptyIndex(w, i) : this.nextIndex(w, i, +1);
       if (j === null) {
         if (this.entry?.isNew) {
-          this.finishEntry();
-          this.changed();
-          return;
+          // fertig erst, wenn alles voll ist – sonst zum ersten leeren Feld
+          const empty = cells.findIndex((c, k) => !this.entry!.fixed.has(k) && !getLetter(this.p, c));
+          if (empty < 0) {
+            this.finishEntry();
+            this.changed();
+            return;
+          }
+          this.cursor = cells[empty];
+          continue;
         }
         break; // am Wortende stehen bleiben
       }
       this.cursor = cells[j];
     }
     this.changed();
+  }
+
+  /** Nächstes leeres, nicht fixes Feld nach i (beim Anlegen). */
+  private nextEmptyIndex(w: Word, i: number): number | null {
+    const cells = wordCells(w);
+    const fixed = this.entry?.fixed ?? new Set<number>();
+    for (let j = i + 1; j < w.length; j++) if (!fixed.has(j) && !getLetter(this.p, cells[j])) return j;
+    return null;
   }
 
   /** Nächstes/vorheriges Feld; beim Anlegen werden fixe Felder übersprungen. */
@@ -700,6 +872,12 @@ export class Editor implements PanelHost {
     if (!ws.length) return;
     const axis = dc !== 0 ? 'across' : 'down';
     const cur = findWord(this.p, this.selWordId);
+    if (this.entry?.isNew && cur && ws.some((x) => x.id === cur.id)) {
+      // innerhalb des neuen Wortes bewegen, ohne die Eingabe zu beenden
+      this.cursor = n;
+      this.render();
+      return;
+    }
     const w = ws.find((x) => x.dir === axis) ?? ws.find((x) => cur && x.id === cur.id) ?? ws[0];
     if (this.entry) this.finishEntry();
     this.selWordId = w.id;
@@ -730,6 +908,7 @@ export class Editor implements PanelHost {
       e.preventDefault();
       if (!this.spaceDown) {
         this.spaceDown = true;
+        this.spacePanned = false;
         this.el.canvas.classList.add('panning');
       }
       return;
@@ -742,6 +921,8 @@ export class Editor implements PanelHost {
 
     if (this.cursor) {
       if (e.key === 'Backspace') { e.preventDefault(); this.backspace(); return; }
+      if (e.key === 'Tab') { e.preventDefault(); this.skip(e.shiftKey ? -1 : 1); return; }
+      if (e.key === '?') { e.preventDefault(); this.skip(1); return; }
       if (e.key === 'Delete') {
         e.preventDefault();
         this.history.record(this.p);
@@ -809,6 +990,13 @@ export class Editor implements PanelHost {
       case 'new':
         this.openSizeDialog('new');
         break;
+      case 'mode-free':
+      case 'mode-rect':
+        this.setMode(a === 'mode-free' ? 'free' : 'rect');
+        break;
+      case 'helpers':
+        this.el.helpersMenu.hidden = !this.el.helpersMenu.hidden;
+        break;
       case 'frame':
         this.openSizeDialog('frame');
         break;
@@ -822,9 +1010,42 @@ export class Editor implements PanelHost {
     }
   }
 
+  private setMode(mode: Mode): void {
+    if (this.p.mode === mode) return;
+    if (this.entry || this.clueOpen) this.finishEntry();
+    this.history.record(this.p);
+    this.p.mode = mode;
+    if (mode === 'rect') {
+      // Rechteck: nichts darf links/oberhalb liegen → bei Bedarf alles verschieben
+      const b = contentBounds(this.p);
+      const dr = Math.max(0, -b.minR);
+      const dc = Math.max(0, -b.minC);
+      if (dr || dc) {
+        translate(this.p, dr, dc);
+        // Ansicht mitschieben, damit nichts springt
+        this.view.tx -= dc * CELL * this.view.s;
+        this.view.ty -= dr * CELL * this.view.s;
+      }
+      growFrame(this.p);
+      this.flash('Rechteck-Rätsel: Rahmen links und oben fix, nach rechts und unten erweiterbar');
+    } else {
+      this.flash('Freies Rätsel: Der Rahmen dient nur zur Orientierung');
+    }
+    this.changed();
+  }
+
+  /** Welcher Rahmen-Anfasser liegt unter dem Mauszeiger? */
+  private frameHandleAt(wpt: { x: number; y: number }): 'right' | 'bottom' | 'corner' | null {
+    const hit = Math.max(9, 13 / this.view.s);
+    for (const h of frameHandles(this.p.frame)) {
+      if (Math.abs(wpt.x - h.x) <= hit && Math.abs(wpt.y - h.y) <= hit) return h.edge;
+    }
+    return null;
+  }
+
   private applySettings(): void {
     document.querySelectorAll<HTMLInputElement>('[data-setting]').forEach((cb) => {
-      cb.checked = this.settings[cb.dataset.setting as 'extend' | 'validate'];
+      cb.checked = this.settings[cb.dataset.setting as BoolSetting];
     });
     this.el.workspace.classList.toggle('panel-open', this.settings.panelOpen);
     document.querySelector('[data-action="panel"]')?.classList.toggle('active', this.settings.panelOpen);
@@ -837,10 +1058,15 @@ export class Editor implements PanelHost {
     const cols = d.querySelector<HTMLInputElement>('#size-cols')!;
     const rows = d.querySelector<HTMLInputElement>('#size-rows')!;
     d.querySelector('#size-title')!.textContent = mode === 'new' ? 'Neues Rätsel' : 'Rahmengröße ändern';
+    const modePick = d.querySelector<HTMLElement>('.mode-pick')!;
+    modePick.hidden = mode !== 'new';
+    d.querySelector<HTMLInputElement>(`input[name="kind"][value="${this.p.mode}"]`)!.checked = true;
     d.querySelector('#size-note')!.textContent =
       mode === 'new'
         ? 'Das aktuelle Rätsel wird ersetzt. Rückgängig ist möglich, sicherer ist vorher „Speichern“.'
-        : 'Der Rahmen zeigt die Zielgröße. Wörter außerhalb bleiben erhalten.';
+        : this.p.mode === 'rect'
+          ? 'Der Rahmen wächst nach rechts und unten. Kleiner als der Inhalt geht nicht.'
+          : 'Der Rahmen dient nur zur Orientierung.';
     cols.value = String(mode === 'new' ? DEFAULT_COLS : this.p.frame.cols);
     rows.value = String(mode === 'new' ? DEFAULT_ROWS : this.p.frame.rows);
     d.returnValue = '';
@@ -851,11 +1077,13 @@ export class Editor implements PanelHost {
       if (this.entry || this.clueOpen) this.finishEntry();
       this.history.record(this.p);
       if (mode === 'new') {
-        this.p = newPuzzle(r, c);
+        const kind = (d.querySelector<HTMLInputElement>('input[name="kind"]:checked')?.value ?? 'rect') as Mode;
+        this.p = newPuzzle(r, c, kind);
         this.selWordId = null;
         this.cursor = null;
       } else {
         this.p.frame = { rows: r, cols: c };
+        if (this.p.mode === 'rect') growFrame(this.p);
       }
       this.changed();
       this.fitView();

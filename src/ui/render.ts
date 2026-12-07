@@ -12,12 +12,14 @@ import {
   startPos,
   wordCells,
   wordsAtClue,
+  type Frame,
   type Pos,
   type Puzzle,
   type Word,
   type WordShape,
 } from '../core/model';
 import { plainText } from '../core/textfit';
+import type { Run } from '../core/analysis';
 import { CELL, CLUE_FONT, CLUE_WEIGHT, LETTER_FONT, clueTextBox, fitClue, wordIssues } from './layout';
 
 // ---- Farben (bewusst kein Rot) ----
@@ -45,6 +47,12 @@ export interface Preview {
   badCells: Pos[];
 }
 
+/** Offene Reihe mit vorgeschlagenem Fragekästchen (oder null, wenn keins passt) */
+export interface Proposal {
+  run: Run;
+  option: WordShape | null;
+}
+
 export interface RenderInput {
   p: Puzzle;
   selWordId: string | null;
@@ -53,8 +61,15 @@ export interface RenderInput {
   fixedKeys: Set<string>;
   preview: Preview | null;
   validate: boolean;
-  extend: boolean;
   showHandle: boolean;
+  /** Rechteck-Hilfe Fortschritt: leere Felder im Rahmen */
+  holes: Pos[] | null;
+  proposals: Proposal[];
+  /** neue Rahmengröße während des Ziehens */
+  framePreview: Frame | null;
+  /** linke/obere Rahmenkante aufleuchten lassen (Versuch, dort hinauszuziehen) */
+  frameFlash: boolean;
+  showFrameHandles: boolean;
 }
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -76,6 +91,9 @@ export function renderWorld(inp: RenderInput): string {
   // Fläche innerhalb des Rahmens weiß, darüber das Raster
   out.push(`<rect x="0" y="0" width="${p.frame.cols * CELL}" height="${p.frame.rows * CELL}" fill="#ffffff"/>`);
   out.push(`<rect x="${gx}" y="${gy}" width="${gw}" height="${gh}" fill="url(#grid)" />`);
+
+  // Löcher im Rahmen (Rechteck-Hilfe)
+  if (inp.holes) for (const h of inp.holes) out.push(rect(h.r, h.c, `fill="url(#holes)"`));
 
   // 2) Buchstabenfelder
   for (const [k, info] of idx) {
@@ -125,10 +143,11 @@ export function renderWorld(inp: RenderInput): string {
     );
   }
 
-  // 8) Rahmen (Zielgröße)
-  out.push(
-    `<rect x="0" y="0" width="${p.frame.cols * CELL}" height="${p.frame.rows * CELL}" fill="none" stroke="${COLOR.frame}" stroke-width="3" ${inp.extend ? 'stroke-dasharray="10 6"' : ''} pointer-events="none"/>`,
-  );
+  // 8) Rahmen
+  out.push(renderFrame(p, inp));
+
+  // Offene Reihen (Rechteck-Hilfe)
+  for (const pr of inp.proposals) out.push(renderProposal(pr));
 
   // 9) Vorschau beim Ziehen
   if (inp.preview) out.push(renderPreview(inp.preview));
@@ -141,6 +160,75 @@ export function renderWorld(inp: RenderInput): string {
     );
   }
 
+  return out.join('');
+}
+
+/** Rahmenanfasser (Weltkoordinaten): nur rechts, unten und Ecke. */
+export function frameHandles(f: Frame): { edge: 'right' | 'bottom' | 'corner'; x: number; y: number }[] {
+  const W = f.cols * CELL;
+  const H = f.rows * CELL;
+  return [
+    { edge: 'right', x: W, y: H / 2 },
+    { edge: 'bottom', x: W / 2, y: H },
+    { edge: 'corner', x: W, y: H },
+  ];
+}
+
+function renderFrame(p: Puzzle, inp: RenderInput): string {
+  const out: string[] = [];
+  const W = p.frame.cols * CELL;
+  const H = p.frame.rows * CELL;
+  const rectMode = p.mode === 'rect';
+  if (rectMode) {
+    out.push(`<rect x="0" y="0" width="${W}" height="${H}" fill="none" stroke="${COLOR.frame}" stroke-width="3" pointer-events="none"/>`);
+    // links und oben fix: Kanten doppelt so kräftig + Schloss in der Ecke
+    const fixColor = inp.frameFlash ? COLOR.warn : COLOR.frame;
+    out.push(`<path d="M 0 ${H} L 0 0 L ${W} 0" fill="none" stroke="${fixColor}" stroke-width="${inp.frameFlash ? 7 : 5}" stroke-linecap="square" pointer-events="none"/>`);
+    out.push(lockIcon(-15, -15, fixColor));
+  } else {
+    // freies Rätsel: Rahmen nur zur Orientierung
+    out.push(`<rect x="0" y="0" width="${W}" height="${H}" fill="none" stroke="${COLOR.frame}" stroke-width="1.5" stroke-dasharray="8 6" opacity="0.55" pointer-events="none"/>`);
+  }
+  if (inp.framePreview) {
+    const f = inp.framePreview;
+    out.push(`<rect x="0" y="0" width="${f.cols * CELL}" height="${f.rows * CELL}" fill="none" stroke="${COLOR.accent}" stroke-width="2.5" stroke-dasharray="9 6" pointer-events="none"/>`);
+    out.push(`<g pointer-events="none"><rect x="${f.cols * CELL - 64}" y="${f.rows * CELL + 8}" width="64" height="20" rx="10" fill="${COLOR.accent}"/><text x="${f.cols * CELL - 32}" y="${f.rows * CELL + 18.5}" font-family="${esc(LETTER_FONT)}" font-size="11" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="central">${f.cols} × ${f.rows}</text></g>`);
+  }
+  if (inp.showFrameHandles) {
+    for (const h of frameHandles(inp.framePreview ?? p.frame)) {
+      out.push(
+        h.edge === 'corner'
+          ? `<rect class="frame-handle" x="${h.x - 6}" y="${h.y - 6}" width="12" height="12" rx="3" fill="#fff" stroke="${COLOR.frame}" stroke-width="2"/>`
+          : h.edge === 'right'
+            ? `<rect class="frame-handle" x="${h.x - 4.5}" y="${h.y - 14}" width="9" height="28" rx="4.5" fill="#fff" stroke="${COLOR.frame}" stroke-width="2"/>`
+            : `<rect class="frame-handle" x="${h.x - 14}" y="${h.y - 4.5}" width="28" height="9" rx="4.5" fill="#fff" stroke="${COLOR.frame}" stroke-width="2"/>`,
+      );
+    }
+  }
+  return out.join('');
+}
+
+function lockIcon(x: number, y: number, color: string): string {
+  return `<g pointer-events="none" transform="translate(${x} ${y})"><title>Rahmen links und oben fix</title><rect x="-5" y="-1" width="10" height="8" rx="1.5" fill="${color}"/><path d="M -3 -1 V -3.5 A 3 3 0 0 1 3 -3.5 V -1" fill="none" stroke="${color}" stroke-width="1.6"/></g>`;
+}
+
+function renderProposal(pr: Proposal): string {
+  const cells = pr.run.cells;
+  const a = cells[0];
+  const b = cells[cells.length - 1];
+  const out: string[] = [];
+  const color = pr.option ? COLOR.accent : COLOR.warn;
+  out.push(
+    `<rect x="${a.c * CELL + 3}" y="${a.r * CELL + 3}" width="${(b.c - a.c + 1) * CELL - 6}" height="${(b.r - a.r + 1) * CELL - 6}" fill="none" stroke="${color}" stroke-width="2" stroke-dasharray="4 3" rx="4" pointer-events="none"/>`,
+  );
+  if (pr.option) {
+    const c = pr.option.clue;
+    const cx = c.c * CELL + CELL / 2;
+    const cy = c.r * CELL + CELL / 2;
+    out.push(
+      `<g pointer-events="none"><rect x="${c.c * CELL + 4}" y="${c.r * CELL + 4}" width="${CELL - 8}" height="${CELL - 8}" rx="5" fill="rgba(47,107,255,0.08)" stroke="${COLOR.accent}" stroke-width="1.5" stroke-dasharray="4 3"/><path d="M ${cx - 6} ${cy} H ${cx + 6} M ${cx} ${cy - 6} V ${cy + 6}" stroke="${COLOR.accent}" stroke-width="2.2" stroke-linecap="round"/></g>`,
+    );
+  }
   return out.join('');
 }
 
@@ -201,8 +289,6 @@ function renderArrow(w: Word, split: boolean): string {
   const y = s.r * CELL;
   const tri = (pts: number[][]) =>
     `<polygon points="${pts.map((p) => p.join(',')).join(' ')}" fill="${COLOR.ink}"/>`;
-  const line = (pts: number[][]) =>
-    `<polyline points="${pts.map((p) => p.join(',')).join(' ')}" fill="none" stroke="${COLOR.ink}" stroke-width="1.3"/>`;
   const T = 4.2; // halbe Dreiecksbreite
   const L = 6.5; // Dreieckslänge
 
@@ -216,18 +302,22 @@ function renderArrow(w: Word, split: boolean): string {
     return tri([[xc - T, y], [xc + T, y], [xc, y + L]]);
   }
   // Geknickte Pfeile wie im Druck: Linie am Zellenrand bis zur Zellenmitte,
-  // dort die Spitze in Laufrichtung (ohne Linienstück nach dem Knick).
-  const a = 3.5; // Abstand der Linie vom Zellenrand
+  // dort die Spitze in Laufrichtung. Die Außenkante der Spitze fluchtet mit
+  // der Außenkante der Linie, damit es wie aus einem Stück wirkt.
+  const a = 2.5; // Abstand der Linie vom Zellenrand
+  const lw = 1.4; // Linienstärke
   const m = CELL / 2; // Linie endet auf halber Höhe/Breite
+  const bar = (bx: number, by: number, bw: number, bh: number) =>
+    `<rect x="${bx}" y="${by}" width="${bw}" height="${bh}" fill="${COLOR.ink}"/>`;
   switch (w.start) {
     case 'below': // beginnt unter der Frage, läuft nach rechts: Linie von oben bis Mitte
-      return line([[x + a, y], [x + a, y + m]]) + tri([[x + a, y + m - T], [x + a + L, y + m], [x + a, y + m + T]]);
+      return bar(x + a, y, lw, m) + tri([[x + a, y + m - T], [x + a + L, y + m], [x + a, y + m + T]]);
     case 'above': // beginnt über der Frage, läuft nach rechts: Linie von unten bis Mitte
-      return line([[x + a, y + CELL], [x + a, y + m]]) + tri([[x + a, y + m - T], [x + a + L, y + m], [x + a, y + m + T]]);
+      return bar(x + a, y + m, lw, m) + tri([[x + a, y + m - T], [x + a + L, y + m], [x + a, y + m + T]]);
     case 'right': // beginnt rechts der Frage, läuft nach unten: Linie von links bis Mitte
-      return line([[x, y + a], [x + m, y + a]]) + tri([[x + m - T, y + a], [x + m + T, y + a], [x + m, y + a + L]]);
+      return bar(x, y + a, m, lw) + tri([[x + m - T, y + a], [x + m + T, y + a], [x + m, y + a + L]]);
     case 'left': // beginnt links der Frage, läuft nach unten: Linie von rechts bis Mitte
-      return line([[x + CELL, y + a], [x + m, y + a]]) + tri([[x + m - T, y + a], [x + m + T, y + a], [x + m, y + a + L]]);
+      return bar(x + m, y + a, m, lw) + tri([[x + m - T, y + a], [x + m + T, y + a], [x + m, y + a + L]]);
   }
   return '';
 }
@@ -274,7 +364,7 @@ export function handlePos(w: Word): { x: number; y: number } {
 }
 
 export function gridPatternDefs(): string {
-  return `<defs><pattern id="grid" width="${CELL}" height="${CELL}" patternUnits="userSpaceOnUse"><path d="M ${CELL} 0 L 0 0 0 ${CELL}" fill="none" stroke="${COLOR.gridLine}" stroke-width="1"/></pattern></defs>`;
+  return `<defs><pattern id="grid" width="${CELL}" height="${CELL}" patternUnits="userSpaceOnUse"><path d="M ${CELL} 0 L 0 0 0 ${CELL}" fill="none" stroke="${COLOR.gridLine}" stroke-width="1"/></pattern><pattern id="holes" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="8" stroke="rgba(22,24,29,0.07)" stroke-width="2.5"/></pattern></defs>`;
 }
 
 export { key };

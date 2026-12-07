@@ -55,12 +55,43 @@
         <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="1"/><path d="M4 9.3h16M4 14.6h16M9.3 4v16M14.6 4v16" opacity=".45"/></svg>
         <span>Rahmen</span>
       </button>
-      <label class="toggle" title="Wörter dürfen über den Rahmen hinausgehen">
-        <input type="checkbox" data-setting="extend" /><span class="switch"></span>Raster erweitern
-      </label>
-      <label class="toggle" title="Unvollständige Wörter, fehlende oder zu lange Fragen markieren">
-        <input type="checkbox" data-setting="validate" /><span class="switch"></span>Prüfung
-      </label>
+    </div>
+
+    <div class="tool-group">
+      <div class="segmented" role="group" aria-label="Rätselart">
+        <button class="seg" data-action="mode-free" title="Freies Rätsel: einfach drauflosbauen, Rahmen nur zur Orientierung">Frei</button>
+        <button class="seg" data-action="mode-rect" title="Rechteck-Rätsel: fester Rahmen (links/oben fix, nach rechts/unten erweiterbar) mit Füllhilfen">Rechteck</button>
+      </div>
+      <div class="menu-wrap">
+        <button class="tool" data-action="helpers" title="Hilfen ein-/ausschalten">
+          <svg viewBox="0 0 24 24"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2V16h5v-.1c0-.8.4-1.5 1-2A6 6 0 0 0 12 3z"/></svg>
+          <span>Hilfen</span>
+          <svg class="caret" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg>
+        </button>
+        <div id="helpers-menu" class="menu" hidden>
+          <label class="menu-item">
+            <input type="checkbox" data-setting="validate" /><span class="switch"></span>
+            <span><b>Prüfung</b><small>Fehlende Fragen, unvollständige Wörter, zu lange Fragen</small></span>
+          </label>
+          <div class="menu-sep">Rechteck-Hilfen <span class="only-rect">nur im Rechteck-Modus</span></div>
+          <label class="menu-item rect-only">
+            <input type="checkbox" data-setting="progress" /><span class="switch"></span>
+            <span><b>Fortschritt</b><small>Füllgrad, doppelt geprüfte Buchstaben, Löcher im Rahmen</small></span>
+          </label>
+          <label class="menu-item rect-only">
+            <input type="checkbox" data-setting="openRuns" /><span class="switch"></span>
+            <span><b>Offene Reihen</b><small>Buchstabenreihen ohne Frage – Klick aufs <b>+</b> setzt das Fragekästchen</small></span>
+          </label>
+          <label class="menu-item rect-only">
+            <input type="checkbox" data-setting="autoClue" /><span class="switch"></span>
+            <span><b>Fragekästchen automatisch</b><small>Wenn eine offene Reihe nur einen möglichen Platz hat</small></span>
+          </label>
+          <label class="menu-item disabled">
+            <input type="checkbox" disabled /><span class="switch"></span>
+            <span><b>Engpässe</b><small>Kommt mit dem Wörterbuch</small></span>
+          </label>
+        </div>
+      </div>
     </div>
 
     <div class="spacer"></div>
@@ -89,6 +120,7 @@
   <main class="workspace">
     <div id="canvas" class="canvas" tabindex="-1">
       <svg id="board" xmlns="http://www.w3.org/2000/svg"><g id="world"></g></svg>
+      <div id="progress" class="progress-card" hidden></div>
       <div id="clue-editor" class="clue-editor" hidden>
         <textarea id="clue-input" rows="3" placeholder="Frage eingeben …" spellcheck="true"></textarea>
         <div id="clue-hint" class="clue-hint"></div>
@@ -114,6 +146,10 @@
   <dialog id="size-dialog">
     <form method="dialog">
       <h3 id="size-title">Neues Rätsel</h3>
+      <div class="mode-pick">
+        <label><input type="radio" name="kind" value="rect" /><span><b>Rechteck-Rätsel</b><small>Feste Größe, mit Füllhilfen</small></span></label>
+        <label><input type="radio" name="kind" value="free" /><span><b>Freies Rätsel</b><small>Einfach drauflosbauen</small></span></label>
+      </div>
       <div class="size-fields">
         <label>Spalten <input id="size-cols" type="number" min="3" max="80" /></label>
         <span class="times">×</span>

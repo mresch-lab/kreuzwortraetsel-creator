@@ -28,8 +28,15 @@ export interface Frame {
   cols: number;
 }
 
+/**
+ * free: Rahmen ist nur Orientierung, man darf überall bauen.
+ * rect: Rechteck-Rätsel – Rahmen links/oben fix, wächst nach rechts/unten mit.
+ */
+export type Mode = 'free' | 'rect';
+
 export interface Puzzle {
   version: 1;
+  mode: Mode;
   frame: Frame;
   words: Word[];
   /** Buchstaben pro Feld, Schlüssel "r,c". Leere Felder haben keinen Eintrag. */
@@ -84,8 +91,8 @@ export function wordCells(w: Pick<Word, 'clue' | 'start' | 'dir' | 'length'>): P
   return out;
 }
 
-export function newPuzzle(rows: number, cols: number): Puzzle {
-  return { version: 1, frame: { rows, cols }, words: [], letters: {} };
+export function newPuzzle(rows: number, cols: number, mode: Mode = 'rect'): Puzzle {
+  return { version: 1, mode, frame: { rows, cols }, words: [], letters: {} };
 }
 
 export function uid(): string {
@@ -146,8 +153,41 @@ export interface PlacementResult {
   badCells: Pos[];
 }
 
-function inFrame(p: Puzzle, pos: Pos): boolean {
+export const FRAME_FIXED_MSG = 'Der Rahmen ist links und oben fix – nach rechts und unten wächst er mit';
+
+export function inFrame(p: Puzzle, pos: Pos): boolean {
   return pos.r >= 0 && pos.c >= 0 && pos.r < p.frame.rows && pos.c < p.frame.cols;
+}
+
+/** Kleinster Rahmen, der allen Inhalt (ab 0,0) umfasst. */
+export function minFrame(p: Puzzle): Frame {
+  let rows = 1;
+  let cols = 1;
+  for (const w of p.words) {
+    for (const c of [w.clue, ...wordCells(w)]) {
+      rows = Math.max(rows, c.r + 1);
+      cols = Math.max(cols, c.c + 1);
+    }
+  }
+  return { rows, cols };
+}
+
+/** Rechteck-Modus: Rahmen wächst nach rechts/unten mit dem Inhalt mit. */
+export function growFrame(p: Puzzle): void {
+  const m = minFrame(p);
+  p.frame = { rows: Math.max(p.frame.rows, m.rows), cols: Math.max(p.frame.cols, m.cols) };
+}
+
+/** Ganzes Rätsel verschieben (z. B. damit nichts links/oberhalb des Rahmens liegt). */
+export function translate(p: Puzzle, dr: number, dc: number): void {
+  if (!dr && !dc) return;
+  for (const w of p.words) w.clue = { r: w.clue.r + dr, c: w.clue.c + dc };
+  const letters: Record<string, string> = {};
+  for (const [k, v] of Object.entries(p.letters)) {
+    const [r, c] = k.split(',').map(Number);
+    letters[key(r + dr, c + dc)] = v;
+  }
+  p.letters = letters;
 }
 
 /**
@@ -155,7 +195,7 @@ function inFrame(p: Puzzle, pos: Pos): boolean {
  * beim Ändern der Wortlänge verwendet. Mit `cand.id` wird das bestehende
  * Wort selbst ignoriert (Längenänderung).
  */
-export function checkPlacement(p: Puzzle, cand: WordShape, opts: { extend: boolean }): PlacementResult {
+export function checkPlacement(p: Puzzle, cand: WordShape): PlacementResult {
   const bad: Pos[] = [];
   let reason: string | undefined;
   const fail = (msg: string, ...cells: Pos[]) => {
@@ -173,9 +213,9 @@ export function checkPlacement(p: Puzzle, cand: WordShape, opts: { extend: boole
 
   if (cand.length < 2) fail('Ein Wort braucht mindestens 2 Buchstaben', ...cells);
 
-  if (!opts.extend) {
+  if (p.mode === 'rect') {
     for (const pos of [cand.clue, ...cells]) {
-      if (!inFrame(p, pos)) fail('Außerhalb des Rahmens – „Raster erweitern“ aktivieren', pos);
+      if (pos.r < 0 || pos.c < 0) fail(FRAME_FIXED_MSG, pos);
     }
   }
 
@@ -314,9 +354,11 @@ export function contentBounds(p: Puzzle): Bounds {
 /** Grobe Prüfung beim Laden einer Datei. */
 export function isPuzzle(x: unknown): x is Puzzle {
   const p = x as Puzzle;
+  if (p && typeof p === 'object' && !('mode' in p)) (p as Puzzle).mode = 'free'; // ältere Dateien
   return (
     !!p &&
     p.version === 1 &&
+    (p.mode === 'free' || p.mode === 'rect') &&
     typeof p.frame?.rows === 'number' &&
     typeof p.frame?.cols === 'number' &&
     Array.isArray(p.words) &&

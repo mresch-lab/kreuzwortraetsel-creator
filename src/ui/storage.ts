@@ -4,13 +4,23 @@ const PUZZLE_KEY = 'kwr.puzzle.v1';
 const SETTINGS_KEY = 'kwr.settings.v1';
 
 export interface Settings {
-  extend: boolean;
   validate: boolean;
+  /** Rechteck-Hilfen */
+  progress: boolean;
+  openRuns: boolean;
+  autoClue: boolean;
   panelOpen: boolean;
   onlyIncomplete: boolean;
 }
 
-export const DEFAULT_SETTINGS: Settings = { extend: false, validate: true, panelOpen: true, onlyIncomplete: false };
+export const DEFAULT_SETTINGS: Settings = {
+  validate: true,
+  progress: true,
+  openRuns: true,
+  autoClue: false,
+  panelOpen: true,
+  onlyIncomplete: false,
+};
 
 function read(k: string): unknown {
   try {

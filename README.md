@@ -16,12 +16,15 @@ Das fertig gebaute Programm liegt in `dist/app.js` und ist im Repo enthalten.
 |---|---|
 | Wort anlegen | Von einem leeren Feld aus ziehen. Gerade = gerader Pfeil, nach dem ersten Feld abbiegen = geknickter Pfeil |
 | Frage → Buchstaben | Enter oder Tab, dann Buchstaben tippen (Ä → AE usw.) |
+| Feld überspringen | Leertaste kurz antippen, Tab oder `?` (Shift+Tab zurück) |
 | Neues Wort verwerfen | Esc während der Eingabe |
 | Zweite Frage ins Kästchen | Von einem bestehenden Fragekästchen aus ziehen (rechts + unten) |
 | Frage bearbeiten | Doppelklick aufs Fragekästchen oder in der Fragenliste |
 | Buchstaben ändern | Feld anklicken und tippen; zweiter Klick wechselt die Richtung |
 | Wortlänge ändern | Wort auswählen, blauen Anfasser am Ende ziehen |
 | Wort löschen | Fragekästchen anklicken, Entf |
+| Rahmen vergrößern | Anfasser rechts / unten / Ecke ziehen (Rechteck: links und oben fix) |
+| Offene Reihe schließen | Klick aufs blaue „+“ (Hilfe „Offene Reihen“) |
 | Verschieben / Zoomen | Mausrad bzw. Leertaste + Ziehen / Strg + Mausrad |
 | Rückgängig | Strg + Z / Strg + Y |
 
@@ -38,7 +41,7 @@ npm run typecheck
 
 ### Aufbau
 
-- `src/core/` – Datenmodell, Platzierungsregeln, Textumbruch, Undo (kein Browser-Code)
+- `src/core/` – Datenmodell, Platzierungsregeln, Auswertungen (offene Reihen, Füllgrad), Textumbruch, Undo (kein Browser-Code)
 - `src/ui/` – Zeichnung (SVG), Maus/Tastatur, Fragenliste, Speichern
 - `styles.css` – Aussehen; Farben zentral oben in `:root`
 - Feinabstimmungen (Farben, Schriftgrößen, Zoom-Grenzen) stehen jeweils kommentiert oben in `src/ui/render.ts`, `src/ui/layout.ts` und `src/ui/editor.ts`

@@ -38,8 +38,8 @@
     for (let i = 0; i < w.length; i++) out.push({ r: s.r + st.r * i, c: s.c + st.c * i });
     return out;
   }
-  function newPuzzle(rows, cols) {
-    return { version: 1, frame: { rows, cols }, words: [], letters: {} };
+  function newPuzzle(rows, cols, mode = "rect") {
+    return { version: 1, mode, frame: { rows, cols }, words: [], letters: {} };
   }
   function uid() {
     return Math.random().toString(36).slice(2, 10);
@@ -79,10 +79,33 @@
     });
     return out;
   }
-  function inFrame(p, pos) {
-    return pos.r >= 0 && pos.c >= 0 && pos.r < p.frame.rows && pos.c < p.frame.cols;
+  var FRAME_FIXED_MSG = "Der Rahmen ist links und oben fix \u2013 nach rechts und unten w\xE4chst er mit";
+  function minFrame(p) {
+    let rows = 1;
+    let cols = 1;
+    for (const w of p.words) {
+      for (const c of [w.clue, ...wordCells(w)]) {
+        rows = Math.max(rows, c.r + 1);
+        cols = Math.max(cols, c.c + 1);
+      }
+    }
+    return { rows, cols };
   }
-  function checkPlacement(p, cand, opts) {
+  function growFrame(p) {
+    const m = minFrame(p);
+    p.frame = { rows: Math.max(p.frame.rows, m.rows), cols: Math.max(p.frame.cols, m.cols) };
+  }
+  function translate(p, dr, dc) {
+    if (!dr && !dc) return;
+    for (const w of p.words) w.clue = { r: w.clue.r + dr, c: w.clue.c + dc };
+    const letters = {};
+    for (const [k, v] of Object.entries(p.letters)) {
+      const [r, c] = k.split(",").map(Number);
+      letters[key(r + dr, c + dc)] = v;
+    }
+    p.letters = letters;
+  }
+  function checkPlacement(p, cand) {
     const bad = [];
     let reason;
     const fail = (msg, ...cells2) => {
@@ -96,9 +119,9 @@
     const cells = wordCells(cand);
     const clueK = posKey(cand.clue);
     if (cand.length < 2) fail("Ein Wort braucht mindestens 2 Buchstaben", ...cells);
-    if (!opts.extend) {
+    if (p.mode === "rect") {
       for (const pos of [cand.clue, ...cells]) {
-        if (!inFrame(p, pos)) fail("Au\xDFerhalb des Rahmens \u2013 \u201ERaster erweitern\u201C aktivieren", pos);
+        if (pos.r < 0 || pos.c < 0) fail(FRAME_FIXED_MSG, pos);
       }
     }
     const ci = idx.get(clueK);
@@ -191,7 +214,8 @@
   }
   function isPuzzle(x) {
     const p = x;
-    return !!p && p.version === 1 && typeof p.frame?.rows === "number" && typeof p.frame?.cols === "number" && Array.isArray(p.words) && typeof p.letters === "object" && p.words.every((w) => typeof w.id === "string" && isValidArrow(w.start, w.dir) && typeof w.length === "number");
+    if (p && typeof p === "object" && !("mode" in p)) p.mode = "free";
+    return !!p && p.version === 1 && (p.mode === "free" || p.mode === "rect") && typeof p.frame?.rows === "number" && typeof p.frame?.cols === "number" && Array.isArray(p.words) && typeof p.letters === "object" && p.words.every((w) => typeof w.id === "string" && isValidArrow(w.start, w.dir) && typeof w.length === "number");
   }
 
   // src/core/history.ts
@@ -235,6 +259,60 @@
       return this.future.length > 0;
     }
   };
+
+  // src/core/analysis.ts
+  function openRuns(p) {
+    const idx = buildIndex(p);
+    const isLetter = (r, c) => (idx.get(key(r, c))?.letterWords.length ?? 0) > 0;
+    const out = [];
+    for (const [k, info] of idx) {
+      if (!info.letterWords.length) continue;
+      const [r, c] = k.split(",").map(Number);
+      for (const dir of ["across", "down"]) {
+        const [dr, dc] = dir === "across" ? [0, 1] : [1, 0];
+        if (isLetter(r - dr, c - dc)) continue;
+        const cells = [];
+        for (let i = 0; isLetter(r + dr * i, c + dc * i); i++) cells.push({ r: r + dr * i, c: c + dc * i });
+        if (cells.length < 2) continue;
+        const covered = idx.get(posKey(cells[0])).letterWords.some((w) => w.dir === dir);
+        if (!covered) out.push({ dir, cells });
+      }
+    }
+    return out;
+  }
+  function clueOptions(p, run) {
+    const { r, c } = run.cells[0];
+    const length = run.cells.length;
+    const opts = run.dir === "across" ? [
+      { clue: { r, c: c - 1 }, start: "right", dir: "across", length },
+      { clue: { r: r - 1, c }, start: "below", dir: "across", length },
+      { clue: { r: r + 1, c }, start: "above", dir: "across", length }
+    ] : [
+      { clue: { r: r - 1, c }, start: "below", dir: "down", length },
+      { clue: { r, c: c - 1 }, start: "right", dir: "down", length },
+      { clue: { r, c: c + 1 }, start: "left", dir: "down", length }
+    ];
+    return opts.filter((o) => checkPlacement(p, o).ok);
+  }
+  function frameStats(p) {
+    const idx = buildIndex(p);
+    const holes = [];
+    let filled = 0;
+    let letters = 0;
+    let checked = 0;
+    for (let r = 0; r < p.frame.rows; r++) {
+      for (let c = 0; c < p.frame.cols; c++) {
+        const info = idx.get(key(r, c));
+        const isClue = !!info?.clueWords.length;
+        const n = info?.letterWords.length ?? 0;
+        if (isClue || n) filled++;
+        else holes.push({ r, c });
+        if (n) letters++;
+        if (n >= 2) checked++;
+      }
+    }
+    return { total: p.frame.rows * p.frame.cols, filled, letters, checked, holes };
+  }
 
   // src/core/textfit.ts
   var DEFAULT_FIT = { maxSize: 9, minSize: 5.5, step: 0.25, lineHeight: 1.08 };
@@ -424,6 +502,7 @@
     const gh = (b.maxR - b.minR + 1 + 2 * PAD) * CELL;
     out.push(`<rect x="0" y="0" width="${p.frame.cols * CELL}" height="${p.frame.rows * CELL}" fill="#ffffff"/>`);
     out.push(`<rect x="${gx}" y="${gy}" width="${gw}" height="${gh}" fill="url(#grid)" />`);
+    if (inp.holes) for (const h of inp.holes) out.push(rect(h.r, h.c, `fill="url(#holes)"`));
     for (const [k, info] of idx) {
       if (info.letterWords.length === 0) continue;
       const [r, c] = k.split(",").map(Number);
@@ -460,14 +539,71 @@
         `<rect x="${c * CELL + 1.5}" y="${r * CELL + 1.5}" width="${CELL - 3}" height="${CELL - 3}" fill="none" stroke="${COLOR.accent}" stroke-width="2.5" rx="2"/>`
       );
     }
-    out.push(
-      `<rect x="0" y="0" width="${p.frame.cols * CELL}" height="${p.frame.rows * CELL}" fill="none" stroke="${COLOR.frame}" stroke-width="3" ${inp.extend ? 'stroke-dasharray="10 6"' : ""} pointer-events="none"/>`
-    );
+    out.push(renderFrame(p, inp));
+    for (const pr of inp.proposals) out.push(renderProposal(pr));
     if (inp.preview) out.push(renderPreview(inp.preview));
     if (inp.showHandle && sel) {
       const h = handlePos(sel);
       out.push(
         `<circle class="len-handle" cx="${h.x}" cy="${h.y}" r="6" fill="#fff" stroke="${COLOR.accent}" stroke-width="2.5"/>`
+      );
+    }
+    return out.join("");
+  }
+  function frameHandles(f) {
+    const W = f.cols * CELL;
+    const H = f.rows * CELL;
+    return [
+      { edge: "right", x: W, y: H / 2 },
+      { edge: "bottom", x: W / 2, y: H },
+      { edge: "corner", x: W, y: H }
+    ];
+  }
+  function renderFrame(p, inp) {
+    const out = [];
+    const W = p.frame.cols * CELL;
+    const H = p.frame.rows * CELL;
+    const rectMode = p.mode === "rect";
+    if (rectMode) {
+      out.push(`<rect x="0" y="0" width="${W}" height="${H}" fill="none" stroke="${COLOR.frame}" stroke-width="3" pointer-events="none"/>`);
+      const fixColor = inp.frameFlash ? COLOR.warn : COLOR.frame;
+      out.push(`<path d="M 0 ${H} L 0 0 L ${W} 0" fill="none" stroke="${fixColor}" stroke-width="${inp.frameFlash ? 7 : 5}" stroke-linecap="square" pointer-events="none"/>`);
+      out.push(lockIcon(-15, -15, fixColor));
+    } else {
+      out.push(`<rect x="0" y="0" width="${W}" height="${H}" fill="none" stroke="${COLOR.frame}" stroke-width="1.5" stroke-dasharray="8 6" opacity="0.55" pointer-events="none"/>`);
+    }
+    if (inp.framePreview) {
+      const f = inp.framePreview;
+      out.push(`<rect x="0" y="0" width="${f.cols * CELL}" height="${f.rows * CELL}" fill="none" stroke="${COLOR.accent}" stroke-width="2.5" stroke-dasharray="9 6" pointer-events="none"/>`);
+      out.push(`<g pointer-events="none"><rect x="${f.cols * CELL - 64}" y="${f.rows * CELL + 8}" width="64" height="20" rx="10" fill="${COLOR.accent}"/><text x="${f.cols * CELL - 32}" y="${f.rows * CELL + 18.5}" font-family="${esc(LETTER_FONT)}" font-size="11" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="central">${f.cols} \xD7 ${f.rows}</text></g>`);
+    }
+    if (inp.showFrameHandles) {
+      for (const h of frameHandles(inp.framePreview ?? p.frame)) {
+        out.push(
+          h.edge === "corner" ? `<rect class="frame-handle" x="${h.x - 6}" y="${h.y - 6}" width="12" height="12" rx="3" fill="#fff" stroke="${COLOR.frame}" stroke-width="2"/>` : h.edge === "right" ? `<rect class="frame-handle" x="${h.x - 4.5}" y="${h.y - 14}" width="9" height="28" rx="4.5" fill="#fff" stroke="${COLOR.frame}" stroke-width="2"/>` : `<rect class="frame-handle" x="${h.x - 14}" y="${h.y - 4.5}" width="28" height="9" rx="4.5" fill="#fff" stroke="${COLOR.frame}" stroke-width="2"/>`
+        );
+      }
+    }
+    return out.join("");
+  }
+  function lockIcon(x, y, color) {
+    return `<g pointer-events="none" transform="translate(${x} ${y})"><title>Rahmen links und oben fix</title><rect x="-5" y="-1" width="10" height="8" rx="1.5" fill="${color}"/><path d="M -3 -1 V -3.5 A 3 3 0 0 1 3 -3.5 V -1" fill="none" stroke="${color}" stroke-width="1.6"/></g>`;
+  }
+  function renderProposal(pr) {
+    const cells = pr.run.cells;
+    const a = cells[0];
+    const b = cells[cells.length - 1];
+    const out = [];
+    const color = pr.option ? COLOR.accent : COLOR.warn;
+    out.push(
+      `<rect x="${a.c * CELL + 3}" y="${a.r * CELL + 3}" width="${(b.c - a.c + 1) * CELL - 6}" height="${(b.r - a.r + 1) * CELL - 6}" fill="none" stroke="${color}" stroke-width="2" stroke-dasharray="4 3" rx="4" pointer-events="none"/>`
+    );
+    if (pr.option) {
+      const c = pr.option.clue;
+      const cx = c.c * CELL + CELL / 2;
+      const cy = c.r * CELL + CELL / 2;
+      out.push(
+        `<g pointer-events="none"><rect x="${c.c * CELL + 4}" y="${c.r * CELL + 4}" width="${CELL - 8}" height="${CELL - 8}" rx="5" fill="rgba(47,107,255,0.08)" stroke="${COLOR.accent}" stroke-width="1.5" stroke-dasharray="4 3"/><path d="M ${cx - 6} ${cy} H ${cx + 6} M ${cx} ${cy - 6} V ${cy + 6}" stroke="${COLOR.accent}" stroke-width="2.2" stroke-linecap="round"/></g>`
       );
     }
     return out.join("");
@@ -520,7 +656,6 @@
     const x = s.c * CELL;
     const y = s.r * CELL;
     const tri = (pts) => `<polygon points="${pts.map((p) => p.join(",")).join(" ")}" fill="${COLOR.ink}"/>`;
-    const line = (pts) => `<polyline points="${pts.map((p) => p.join(",")).join(" ")}" fill="none" stroke="${COLOR.ink}" stroke-width="1.3"/>`;
     const T = 4.2;
     const L = 6.5;
     if (isStraight(w)) {
@@ -531,17 +666,19 @@
       const xc = x + CELL / 2;
       return tri([[xc - T, y], [xc + T, y], [xc, y + L]]);
     }
-    const a = 3.5;
+    const a = 2.5;
+    const lw = 1.4;
     const m = CELL / 2;
+    const bar = (bx, by, bw, bh) => `<rect x="${bx}" y="${by}" width="${bw}" height="${bh}" fill="${COLOR.ink}"/>`;
     switch (w.start) {
       case "below":
-        return line([[x + a, y], [x + a, y + m]]) + tri([[x + a, y + m - T], [x + a + L, y + m], [x + a, y + m + T]]);
+        return bar(x + a, y, lw, m) + tri([[x + a, y + m - T], [x + a + L, y + m], [x + a, y + m + T]]);
       case "above":
-        return line([[x + a, y + CELL], [x + a, y + m]]) + tri([[x + a, y + m - T], [x + a + L, y + m], [x + a, y + m + T]]);
+        return bar(x + a, y + m, lw, m) + tri([[x + a, y + m - T], [x + a + L, y + m], [x + a, y + m + T]]);
       case "right":
-        return line([[x, y + a], [x + m, y + a]]) + tri([[x + m - T, y + a], [x + m + T, y + a], [x + m, y + a + L]]);
+        return bar(x, y + a, m, lw) + tri([[x + m - T, y + a], [x + m + T, y + a], [x + m, y + a + L]]);
       case "left":
-        return line([[x + CELL, y + a], [x + m, y + a]]) + tri([[x + m - T, y + a], [x + m + T, y + a], [x + m, y + a + L]]);
+        return bar(x + m, y + a, m, lw) + tri([[x + m - T, y + a], [x + m + T, y + a], [x + m, y + a + L]]);
     }
     return "";
   }
@@ -581,7 +718,7 @@
     return w.dir === "across" ? { x: (last.c + 1) * CELL, y: last.r * CELL + CELL / 2 } : { x: last.c * CELL + CELL / 2, y: (last.r + 1) * CELL };
   }
   function gridPatternDefs() {
-    return `<defs><pattern id="grid" width="${CELL}" height="${CELL}" patternUnits="userSpaceOnUse"><path d="M ${CELL} 0 L 0 0 0 ${CELL}" fill="none" stroke="${COLOR.gridLine}" stroke-width="1"/></pattern></defs>`;
+    return `<defs><pattern id="grid" width="${CELL}" height="${CELL}" patternUnits="userSpaceOnUse"><path d="M ${CELL} 0 L 0 0 0 ${CELL}" fill="none" stroke="${COLOR.gridLine}" stroke-width="1"/></pattern><pattern id="holes" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="8" stroke="rgba(22,24,29,0.07)" stroke-width="2.5"/></pattern></defs>`;
   }
 
   // src/ui/panel.ts
@@ -701,7 +838,14 @@
   // src/ui/storage.ts
   var PUZZLE_KEY = "kwr.puzzle.v1";
   var SETTINGS_KEY = "kwr.settings.v1";
-  var DEFAULT_SETTINGS = { extend: false, validate: true, panelOpen: true, onlyIncomplete: false };
+  var DEFAULT_SETTINGS = {
+    validate: true,
+    progress: true,
+    openRuns: true,
+    autoClue: false,
+    panelOpen: true,
+    onlyIncomplete: false
+  };
   function read(k) {
     try {
       const s = localStorage.getItem(k);
@@ -742,6 +886,7 @@
   var DEFAULT_COLS = 15;
   var ZOOM_MIN = 0.25;
   var ZOOM_MAX = 5;
+  var LETTER_HINT = "Buchstaben tippen \xB7 Leertaste/Tab: Feld \xFCberspringen \xB7 Shift+Tab: zur\xFCck \xB7 Enter: fertig \xB7 Esc: Wort verwerfen";
   var HINT = "Ziehen: Wort anlegen \xB7 Klick auf Fragek\xE4stchen: ausw\xE4hlen \xB7 Doppelklick: Frage bearbeiten \xB7 Leertaste + Ziehen: verschieben \xB7 Strg + Mausrad: zoomen";
   var Editor = class {
     constructor(el) {
@@ -759,6 +904,9 @@
       this.statusTimer = 0;
       this.saveTimer = 0;
       this.lastClick = null;
+      this.proposals = [];
+      /** Leertaste wurde während des Haltens zum Verschieben benutzt */
+      this.spacePanned = false;
       // =====================================================================
       // PanelHost
       // =====================================================================
@@ -823,6 +971,19 @@
       if (this.drag?.kind === "length" && this.drag.shape && this.drag.result) {
         preview = { shape: this.drag.shape, ok: this.drag.result.ok, badCells: this.drag.result.badCells };
       }
+      const rect2 = this.p.mode === "rect";
+      this.proposals = rect2 && this.settings.openRuns ? openRuns(this.p).map((run) => ({ run, option: clueOptions(this.p, run)[0] ?? null })) : [];
+      const stats = rect2 && this.settings.progress ? frameStats(this.p) : null;
+      let framePreview = null;
+      if (this.drag?.kind === "frame") framePreview = this.drag.frame;
+      else if (rect2 && preview?.ok) {
+        const g = { ...this.p, words: [...this.p.words, { ...preview.shape, id: "_", text: "" }] };
+        const m = minFrame(g);
+        if (m.rows > this.p.frame.rows || m.cols > this.p.frame.cols) {
+          framePreview = { rows: Math.max(m.rows, this.p.frame.rows), cols: Math.max(m.cols, this.p.frame.cols) };
+        }
+      }
+      const reason = this.drag && (this.drag.kind === "create" || this.drag.kind === "length") ? this.drag.result?.reason : void 0;
       this.el.world.innerHTML = renderWorld({
         p: this.p,
         selWordId: this.selWordId,
@@ -830,10 +991,15 @@
         fixedKeys,
         preview,
         validate: this.settings.validate,
-        extend: this.settings.extend,
-        showHandle: !!sel && !this.drag && !this.entry
+        showHandle: !!sel && !this.drag && !this.entry,
+        holes: stats?.holes ?? null,
+        proposals: this.proposals,
+        framePreview,
+        frameFlash: reason === FRAME_FIXED_MSG,
+        showFrameHandles: !this.entry && this.drag?.kind !== "create"
       });
       this.applyTransform();
+      this.updateProgress(stats);
       this.panel.update();
       this.updateChrome();
       if (this.clueOpen) this.positionClueEditor();
@@ -843,8 +1009,24 @@
       this.el.world.setAttribute("transform", `translate(${tx} ${ty}) scale(${s})`);
       this.el.zoomLabel.textContent = `${Math.round(s * 100)} %`;
     }
+    updateProgress(st) {
+      const el = this.el.progress;
+      el.hidden = !st;
+      if (!st) return;
+      const pct = (a, b) => b ? Math.round(a / b * 100) : 0;
+      const open = this.proposals.length;
+      el.innerHTML = `
+      <div class="prog-row"><span>Gef\xFCllt</span><b>${pct(st.filled, st.total)} %</b></div>
+      <div class="prog-bar"><i style="width:${pct(st.filled, st.total)}%"></i></div>
+      <div class="prog-row"><span>Doppelt gepr\xFCft</span><b>${pct(st.checked, st.letters)} %</b></div>
+      <div class="prog-row"><span>L\xF6cher</span><b>${st.holes.length}</b></div>
+      ${this.settings.openRuns ? `<div class="prog-row"><span>Offene Reihen</span><b>${open}</b></div>` : ""}`;
+    }
     updateChrome() {
       const q = (a) => document.querySelector(`[data-action="${a}"]`);
+      q("mode-free").classList.toggle("on", this.p.mode === "free");
+      q("mode-rect").classList.toggle("on", this.p.mode === "rect");
+      this.el.helpersMenu.classList.toggle("free-mode", this.p.mode === "free");
       q("undo").disabled = !this.history.canUndo;
       q("redo").disabled = !this.history.canRedo;
       q("delete").disabled = !this.selWordId;
@@ -934,9 +1116,10 @@
       window.addEventListener("resize", () => this.render());
       document.addEventListener("keydown", (e) => this.onKeyDown(e));
       document.addEventListener("keyup", (e) => {
-        if (e.key === " ") {
+        if (e.key === " " && this.spaceDown) {
           this.spaceDown = false;
           this.el.canvas.classList.remove("panning");
+          if (!this.spacePanned && this.cursor) this.skip(1);
         }
       });
       const ta = this.el.clueInput;
@@ -957,6 +1140,10 @@
         })
       );
       this.el.fileInput.addEventListener("change", () => this.importFile());
+      document.addEventListener("pointerdown", (e) => {
+        const wrap = this.el.helpersMenu.parentElement;
+        if (!this.el.helpersMenu.hidden && !wrap.contains(e.target)) this.el.helpersMenu.hidden = true;
+      });
     }
     onPointerDown(e) {
       if (this.clueOpen) this.confirmClue(false);
@@ -964,12 +1151,21 @@
       if (e.button === 1 || e.button === 0 && this.spaceDown) {
         e.preventDefault();
         this.drag = { kind: "pan", x: e.clientX, y: e.clientY, tx: this.view.tx, ty: this.view.ty };
+        if (this.spaceDown) this.spacePanned = true;
         svg.setPointerCapture(e.pointerId);
         this.el.canvas.classList.add("panning");
         return;
       }
       if (e.button !== 0) return;
       const wpt = this.toWorld(e.clientX, e.clientY);
+      if (!this.entry) {
+        const edge = this.frameHandleAt(wpt);
+        if (edge) {
+          this.drag = { kind: "frame", edge, frame: { ...this.p.frame } };
+          svg.setPointerCapture(e.pointerId);
+          return;
+        }
+      }
       const sel = findWord(this.p, this.selWordId);
       if (sel && !this.entry) {
         const h = handlePos(sel);
@@ -980,8 +1176,16 @@
           return;
         }
       }
-      if (this.entry) this.finishEntry();
       const cell = this.toCell(e.clientX, e.clientY);
+      if (this.entry?.isNew && this.entry.phase === "letters") {
+        const w = findWord(this.p, this.entry.wordId);
+        if (w && wordCells(w).some((c) => c.r === cell.r && c.c === cell.c)) {
+          this.cursor = cell;
+          this.render();
+          return;
+        }
+      }
+      if (this.entry) this.finishEntry();
       const info = buildIndex(this.p).get(posKey(cell));
       if (info && info.letterWords.length) {
         this.placeCursor(cell);
@@ -1013,6 +1217,19 @@
         if (this.clueOpen) this.positionClueEditor();
         return;
       }
+      if (d.kind === "frame") {
+        const wpt = this.toWorld(e.clientX, e.clientY);
+        const min = this.p.mode === "rect" ? minFrame(this.p) : { rows: 1, cols: 1 };
+        const f = { ...this.p.frame };
+        if (d.edge !== "bottom") f.cols = clamp(Math.round(wpt.x / CELL), Math.max(3, min.cols), 80);
+        if (d.edge !== "right") f.rows = clamp(Math.round(wpt.y / CELL), Math.max(3, min.rows), 80);
+        if (f.rows !== d.frame.rows || f.cols !== d.frame.cols) {
+          d.frame = f;
+          this.showHint(`Rahmen ${f.cols} \xD7 ${f.rows}`);
+          this.render();
+        }
+        return;
+      }
       if (d.kind === "length") {
         const w = findWord(this.p, d.wordId);
         if (!w) return;
@@ -1021,7 +1238,7 @@
         const len = Math.max(1, (w.dir === "across" ? cell2.c - s.c : cell2.r - s.r) + 1);
         if (d.shape?.length !== len) {
           d.shape = { clue: w.clue, start: w.start, dir: w.dir, length: len, id: w.id };
-          d.result = checkPlacement(this.p, d.shape, { extend: this.settings.extend });
+          d.result = checkPlacement(this.p, d.shape);
           this.showDragStatus(d.result);
           this.render();
         }
@@ -1041,7 +1258,7 @@
           d.firstStep = Math.abs(dc) >= Math.abs(dr) ? dc > 0 ? "right" : "left" : dr > 0 ? "below" : "above";
         }
         d.shape = gestureToShape(d, dr, dc);
-        d.result = checkPlacement(this.p, d.shape, { extend: this.settings.extend });
+        d.result = checkPlacement(this.p, d.shape);
       }
       const newKey = d.shape ? `${d.shape.start}${d.shape.dir}${d.shape.length}` : "";
       if (newKey !== prevKey) {
@@ -1059,12 +1276,23 @@
         this.el.canvas.classList.remove("panning");
         return;
       }
+      if (d.kind === "frame") {
+        if (d.frame.rows !== this.p.frame.rows || d.frame.cols !== this.p.frame.cols) {
+          this.history.record(this.p);
+          this.p.frame = d.frame;
+          this.changed();
+        } else this.render();
+        this.showHint();
+        return;
+      }
       if (d.kind === "length") {
         const w = findWord(this.p, d.wordId);
         if (w && d.shape && d.result?.ok && d.shape.length !== w.length) {
           this.history.record(this.p);
           findWord(this.p, d.wordId).length = d.shape.length;
           pruneLetters(this.p);
+          if (this.p.mode === "rect") growFrame(this.p);
+          this.autoClue();
           this.showHint();
           this.changed();
         } else {
@@ -1083,7 +1311,9 @@
           this.select(w?.id ?? null);
           if (isDouble && w) this.openClueEditor(w);
         } else {
-          this.select(null);
+          const prop = this.proposals.find((x) => x.option && x.option.clue.r === d.start.r && x.option.clue.c === d.start.c);
+          if (prop?.option) this.createWord(prop.option);
+          else this.select(null);
         }
         return;
       }
@@ -1104,6 +1334,13 @@
       if (this.spaceDown) return;
       const sel = findWord(this.p, this.selWordId);
       const cv = this.el.canvas;
+      if (!this.entry) {
+        const edge = this.frameHandleAt(this.toWorld(e.clientX, e.clientY));
+        if (edge) {
+          cv.dataset.hover = edge === "right" ? "resize-x" : edge === "bottom" ? "resize-y" : "resize-xy";
+          return;
+        }
+      }
       if (sel && !this.entry) {
         const wpt = this.toWorld(e.clientX, e.clientY);
         const h = handlePos(sel);
@@ -1113,7 +1350,9 @@
         }
       }
       const info = buildIndex(this.p).get(posKey(this.toCell(e.clientX, e.clientY)));
-      cv.dataset.hover = info?.letterWords.length ? "letter" : info?.clueWords.length ? "clue" : "empty";
+      const cell = this.toCell(e.clientX, e.clientY);
+      const isProp = this.proposals.some((x) => x.option && x.option.clue.r === cell.r && x.option.clue.c === cell.c);
+      cv.dataset.hover = info?.letterWords.length ? "letter" : info?.clueWords.length || isProp ? "clue" : "empty";
     }
     onWheel(e) {
       e.preventDefault();
@@ -1136,6 +1375,7 @@
       this.history.record(this.p);
       const w = { id: uid(), clue: shape.clue, start: shape.start, dir: shape.dir, length: shape.length, text: "" };
       this.p.words.push(w);
+      if (this.p.mode === "rect") growFrame(this.p);
       this.selWordId = w.id;
       this.cursor = null;
       this.entry = { wordId: w.id, isNew: true, phase: "clue", fixed: fixedIndices(this.p, w) };
@@ -1269,6 +1509,7 @@
           return;
         }
         this.cursor = cells[first];
+        this.showHint(LETTER_HINT);
       } else {
         this.cursor = cells[0];
       }
@@ -1277,9 +1518,42 @@
     }
     finishEntry() {
       if (this.clueOpen) this.closeClueEditor();
+      const wasNew = !!this.entry?.isNew;
       this.entry = null;
       this.cursor = null;
-      this.render();
+      this.showHint();
+      if (wasNew && this.autoClue()) this.changed();
+      else this.render();
+    }
+    /**
+     * Hilfe „Fragekästchen automatisch“: offene Reihen mit genau einem möglichen
+     * Platz bekommen ihr Fragekästchen. Gibt die Anzahl gesetzter Kästchen zurück.
+     */
+    autoClue() {
+      if (this.p.mode !== "rect" || !this.settings.autoClue) return 0;
+      let n = 0;
+      for (let guard = 0; guard < 50; guard++) {
+        const run = openRuns(this.p).find((r) => clueOptions(this.p, r).length === 1);
+        if (!run) break;
+        const o = clueOptions(this.p, run)[0];
+        this.p.words.push({ id: uid(), clue: o.clue, start: o.start, dir: o.dir, length: o.length, text: "" });
+        growFrame(this.p);
+        n++;
+      }
+      if (n) this.flash(`${n} ${n === 1 ? "Fragek\xE4stchen" : "Fragek\xE4stchen"} automatisch gesetzt \u2013 Frage fehlt noch`);
+      return n;
+    }
+    /** Feld überspringen (Leertaste/Tab) bzw. zurück (Shift+Tab). */
+    skip(step) {
+      const w = findWord(this.p, this.selWordId);
+      if (!w || !this.cursor) return;
+      const cells = wordCells(w);
+      const i = cells.findIndex((c) => posKey(c) === posKey(this.cursor));
+      const j = this.nextIndex(w, i, step);
+      if (j !== null) {
+        this.cursor = cells[j];
+        this.render();
+      }
     }
     /** Esc während des Anlegens: neues Wort komplett verwerfen. */
     discardNew() {
@@ -1301,18 +1575,30 @@
         const i = cells.findIndex((c) => posKey(c) === posKey(this.cursor));
         if (i < 0) return;
         setLetter(this.p, cells[i], ch);
-        const j = this.nextIndex(w, i, 1);
+        const j = this.entry?.isNew ? this.nextEmptyIndex(w, i) : this.nextIndex(w, i, 1);
         if (j === null) {
           if (this.entry?.isNew) {
-            this.finishEntry();
-            this.changed();
-            return;
+            const empty = cells.findIndex((c, k) => !this.entry.fixed.has(k) && !getLetter(this.p, c));
+            if (empty < 0) {
+              this.finishEntry();
+              this.changed();
+              return;
+            }
+            this.cursor = cells[empty];
+            continue;
           }
           break;
         }
         this.cursor = cells[j];
       }
       this.changed();
+    }
+    /** Nächstes leeres, nicht fixes Feld nach i (beim Anlegen). */
+    nextEmptyIndex(w, i) {
+      const cells = wordCells(w);
+      const fixed = this.entry?.fixed ?? /* @__PURE__ */ new Set();
+      for (let j = i + 1; j < w.length; j++) if (!fixed.has(j) && !getLetter(this.p, cells[j])) return j;
+      return null;
     }
     /** Nächstes/vorheriges Feld; beim Anlegen werden fixe Felder übersprungen. */
     nextIndex(w, i, step) {
@@ -1344,6 +1630,11 @@
       if (!ws.length) return;
       const axis = dc !== 0 ? "across" : "down";
       const cur = findWord(this.p, this.selWordId);
+      if (this.entry?.isNew && cur && ws.some((x) => x.id === cur.id)) {
+        this.cursor = n;
+        this.render();
+        return;
+      }
       const w = ws.find((x) => x.dir === axis) ?? ws.find((x) => cur && x.id === cur.id) ?? ws[0];
       if (this.entry) this.finishEntry();
       this.selWordId = w.id;
@@ -1377,6 +1668,7 @@
         e.preventDefault();
         if (!this.spaceDown) {
           this.spaceDown = true;
+          this.spacePanned = false;
           this.el.canvas.classList.add("panning");
         }
         return;
@@ -1390,6 +1682,16 @@
         if (e.key === "Backspace") {
           e.preventDefault();
           this.backspace();
+          return;
+        }
+        if (e.key === "Tab") {
+          e.preventDefault();
+          this.skip(e.shiftKey ? -1 : 1);
+          return;
+        }
+        if (e.key === "?") {
+          e.preventDefault();
+          this.skip(1);
           return;
         }
         if (e.key === "Delete") {
@@ -1478,6 +1780,13 @@
         case "new":
           this.openSizeDialog("new");
           break;
+        case "mode-free":
+        case "mode-rect":
+          this.setMode(a === "mode-free" ? "free" : "rect");
+          break;
+        case "helpers":
+          this.el.helpersMenu.hidden = !this.el.helpersMenu.hidden;
+          break;
         case "frame":
           this.openSizeDialog("frame");
           break;
@@ -1489,6 +1798,35 @@
           this.el.fileInput.click();
           break;
       }
+    }
+    setMode(mode) {
+      if (this.p.mode === mode) return;
+      if (this.entry || this.clueOpen) this.finishEntry();
+      this.history.record(this.p);
+      this.p.mode = mode;
+      if (mode === "rect") {
+        const b = contentBounds(this.p);
+        const dr = Math.max(0, -b.minR);
+        const dc = Math.max(0, -b.minC);
+        if (dr || dc) {
+          translate(this.p, dr, dc);
+          this.view.tx -= dc * CELL * this.view.s;
+          this.view.ty -= dr * CELL * this.view.s;
+        }
+        growFrame(this.p);
+        this.flash("Rechteck-R\xE4tsel: Rahmen links und oben fix, nach rechts und unten erweiterbar");
+      } else {
+        this.flash("Freies R\xE4tsel: Der Rahmen dient nur zur Orientierung");
+      }
+      this.changed();
+    }
+    /** Welcher Rahmen-Anfasser liegt unter dem Mauszeiger? */
+    frameHandleAt(wpt) {
+      const hit = Math.max(9, 13 / this.view.s);
+      for (const h of frameHandles(this.p.frame)) {
+        if (Math.abs(wpt.x - h.x) <= hit && Math.abs(wpt.y - h.y) <= hit) return h.edge;
+      }
+      return null;
     }
     applySettings() {
       document.querySelectorAll("[data-setting]").forEach((cb) => {
@@ -1503,7 +1841,10 @@
       const cols = d.querySelector("#size-cols");
       const rows = d.querySelector("#size-rows");
       d.querySelector("#size-title").textContent = mode === "new" ? "Neues R\xE4tsel" : "Rahmengr\xF6\xDFe \xE4ndern";
-      d.querySelector("#size-note").textContent = mode === "new" ? "Das aktuelle R\xE4tsel wird ersetzt. R\xFCckg\xE4ngig ist m\xF6glich, sicherer ist vorher \u201ESpeichern\u201C." : "Der Rahmen zeigt die Zielgr\xF6\xDFe. W\xF6rter au\xDFerhalb bleiben erhalten.";
+      const modePick = d.querySelector(".mode-pick");
+      modePick.hidden = mode !== "new";
+      d.querySelector(`input[name="kind"][value="${this.p.mode}"]`).checked = true;
+      d.querySelector("#size-note").textContent = mode === "new" ? "Das aktuelle R\xE4tsel wird ersetzt. R\xFCckg\xE4ngig ist m\xF6glich, sicherer ist vorher \u201ESpeichern\u201C." : this.p.mode === "rect" ? "Der Rahmen w\xE4chst nach rechts und unten. Kleiner als der Inhalt geht nicht." : "Der Rahmen dient nur zur Orientierung.";
       cols.value = String(mode === "new" ? DEFAULT_COLS : this.p.frame.cols);
       rows.value = String(mode === "new" ? DEFAULT_ROWS : this.p.frame.rows);
       d.returnValue = "";
@@ -1514,11 +1855,13 @@
         if (this.entry || this.clueOpen) this.finishEntry();
         this.history.record(this.p);
         if (mode === "new") {
-          this.p = newPuzzle(r, c);
+          const kind = d.querySelector('input[name="kind"]:checked')?.value ?? "rect";
+          this.p = newPuzzle(r, c, kind);
           this.selWordId = null;
           this.cursor = null;
         } else {
           this.p.frame = { rows: r, cols: c };
+          if (this.p.mode === "rect") growFrame(this.p);
         }
         this.changed();
         this.fitView();
@@ -1583,6 +1926,8 @@
     stats: $("#stats"),
     zoomLabel: $("#zoom-label"),
     panel: $("#panel"),
+    progress: $("#progress"),
+    helpersMenu: $("#helpers-menu"),
     sizeDialog: $("#size-dialog"),
     fileInput: $("#file-input")
   });

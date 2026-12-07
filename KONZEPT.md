@@ -12,7 +12,12 @@ Zielgruppe: allgemein, alle Kreuzworträtsel-Fans. Später eventuell Teil einer 
 
 - Zuerst **Schwedenrätsel** (Fragen stehen in schwarzen Fragekästchen im Raster, Pfeile zeigen die Richtung).
 - Ein Typ pro Rätsel. Klassisches nummeriertes Kreuzworträtsel eventuell später.
-- **Freiform**: Felder können leer/außerhalb bleiben, das Rätsel muss kein Rechteck sein.
+- Zwei Arten (beim Anlegen wählbar, später in der Werkzeugleiste umschaltbar):
+  - **Freies Rätsel**: einfach drauflosbauen, Felder dürfen leer bleiben; der Rahmen dient nur zur Orientierung.
+  - **Rechteck-Rätsel**: fester Rahmen, **links und oben fix** (Schloss-Symbol, Kante leuchtet bei Versuch auf),
+    nach rechts und unten erweiterbar – per Anfasser am Rahmen oder automatisch, wenn ein Wort hinausragt.
+    Nur hier gibt es die Rechteck-Hilfen.
+  - Wechsel Frei → Rechteck: Inhalt wird bei Bedarf nach rechts/unten verschoben, Rahmen umfasst alles.
 - Rein textbasiert, keine Bilder in Fragekästchen.
 
 ### Zelltypen
@@ -22,6 +27,10 @@ Zielgruppe: allgemein, alle Kreuzworträtsel-Fans. Später eventuell Teil einer 
 - **Buchstabenfeld** – gehört immer zu mindestens einem Wort
 
 ### Pfeilvarianten (6)
+
+Gerade Pfeile: kleines Dreieck an der Kante. Geknickte Pfeile wie im Druck: Linie am Zellenrand bis zur
+Zellenmitte, dort die Spitze in Laufrichtung; Außenkante der Spitze bündig mit der Linie.
+
 
 | Wort beginnt …        | läuft …     | Art      |
 |-----------------------|-------------|----------|
@@ -48,8 +57,11 @@ Zielgruppe: allgemein, alle Kreuzworträtsel-Fans. Später eventuell Teil einer 
 
 1. Nach dem Loslassen öffnet sich ein schwebendes Textfeld für die Frage.
 2. Tab/Enter → erstes freies Buchstabenfeld. Fixe Buchstaben (Kreuzungen) werden übersprungen.
-3. Ein Buchstabe pro Taste, Cursor springt weiter. Rücktaste geht zurück.
-4. Nach dem letzten Feld ist das Wort fertig.
+3. Ein Buchstabe pro Taste, Cursor springt zum nächsten leeren Feld. Rücktaste geht zurück.
+   **Leertaste (kurz antippen), Tab oder `?`** überspringt ein Feld, Shift+Tab geht zurück,
+   Klick/Pfeiltasten setzen den Cursor im Wort – so lassen sich Buchstaben an beliebiger Stelle vorgeben.
+4. Fertig ist das Wort erst, wenn alle Felder voll sind (sonst springt der Cursor zum ersten leeren Feld).
+   Enter oder Klick daneben beendet die Eingabe vorzeitig.
 5. Esc während der Eingabe verwirft das neue Wort.
 
 - Fragetext darf leer bleiben (später nachtragen, erscheint als „Frage fehlt“).
@@ -60,11 +72,18 @@ Zielgruppe: allgemein, alle Kreuzworträtsel-Fans. Später eventuell Teil einer 
 
 Ä → AE, Ö → OE, Ü → UE, ß → SS (jeweils zwei Felder).
 
-### Raster & Rahmen
+### Rahmen
 
-- Zu Beginn Zielgröße (Spalten × Zeilen), dargestellt als kräftiger Rahmen.
-- Checkbox „Raster erweitern“: aus → nur innerhalb des Rahmens; an → auch außerhalb.
+- Zielgröße (Spalten × Zeilen) als Rahmen; Anfasser rechts, unten und an der Ecke.
 - Zoom und Verschieben wie in Canva/Figma, Werkzeugleiste fix oben.
+
+### Hilfen (Menü in der Werkzeugleiste, jede einzeln schaltbar)
+
+- **Prüfung** (beide Arten)
+- Rechteck-Hilfen: **Fortschritt** (Füllgrad, doppelt geprüfte Buchstaben, Löcher schraffiert),
+  **Offene Reihen** (Buchstabenreihen ohne Frage strichliert, Klick aufs „+“ setzt das Fragekästchen),
+  **Fragekästchen automatisch** (wenn es nur einen möglichen Platz gibt; Standard aus),
+  **Engpässe** (kommt mit dem Wörterbuch).
 
 ### Fragenliste
 
@@ -86,7 +105,13 @@ Nicht durch kräftiges Einfärben, **niemals rot**. Rahmen oder dezente Hinterle
 
 - **Wort platzieren**: Wort eintippen, mögliche Positionen werden angezeigt (nur Stellen, die bestehende
   Wörter kreuzen und Platz für das Fragekästchen haben), per Maus ablegen.
-- **Lücke füllen**: markierte Lücke (z. B. `?A??E`) → passende Wörter aus dem Wörterbuch.
+- **Wortvorschläge** (nächster Schritt, braucht Wörterbuch):
+  - Erscheinen nach dem Aufziehen, sobald mindestens **1 Buchstabe** bekannt ist (eigene oder fixe),
+    als schmale Leiste nahe am Wort, ohne es zu verdecken (Frage-Feld oberhalb, Vorschläge unter/neben dem Wort).
+  - Maus darüber = graue Vorschau im Rätsel, Klick oder Taste 1–9 = übernehmen.
+  - Filtern live mit jedem getippten Buchstaben (Muster aus allen bekannten Buchstaben).
+  - Optional „auch mit 4 · 6 Buchstaben“, wo Platz ist. Bei 0 Buchstaben nur auf Knopfdruck.
+  - Auch bei Klick auf ein unvollständiges bestehendes Wort.
 - **Wörterbuch** aus freien Quellen (Wiktionary, Wikidata für Eigennamen, Häufigkeitslisten),
   vorverarbeitet zu einer kompakten Liste, Suche im Browser (Web Worker). Keine Kreuzworträtsel-Seiten auslesen.
 - **Lösungswort**: Buchstaben umkreist mit Zahl links oben, Lösungszeile; Lösungswort vorgeben oder frei markieren.
