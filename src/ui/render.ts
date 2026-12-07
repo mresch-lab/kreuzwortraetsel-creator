@@ -74,6 +74,8 @@ export interface RenderInput {
   /** Verschieben/Einfügen: Felder mit Problemen und Buchstabenkonflikte */
   moveBad: Pos[];
   conflicts: Conflict[];
+  /** Vorschau eines Wortvorschlags (graue Buchstaben in leeren Feldern) */
+  ghost: { pos: Pos; ch: string }[];
   /** Auswahlrechteck in Weltkoordinaten */
   marquee: { x: number; y: number; w: number; h: number } | null;
   cursor: Pos | null;
@@ -143,6 +145,12 @@ export function renderWorld(inp: RenderInput): string {
     const [r, c] = k.split(',').map(Number);
     out.push(
       `<text x="${c * CELL + CELL / 2}" y="${r * CELL + CELL / 2 + 1}" class="letter" font-family="${esc(LETTER_FONT)}" font-size="22" font-weight="600" text-anchor="middle" dominant-baseline="central" fill="${COLOR.letter}">${esc(ch)}</text>`,
+    );
+  }
+
+  for (const g of inp.ghost) {
+    out.push(
+      `<text x="${g.pos.c * CELL + CELL / 2}" y="${g.pos.r * CELL + CELL / 2 + 1}" font-family="${esc(LETTER_FONT)}" font-size="22" font-weight="600" text-anchor="middle" dominant-baseline="central" fill="#9aa3b2">${esc(g.ch)}</text>`,
     );
   }
 

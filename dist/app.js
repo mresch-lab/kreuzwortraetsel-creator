@@ -632,6 +632,11 @@
         `<text x="${c * CELL + CELL / 2}" y="${r * CELL + CELL / 2 + 1}" class="letter" font-family="${esc(LETTER_FONT)}" font-size="22" font-weight="600" text-anchor="middle" dominant-baseline="central" fill="${COLOR.letter}">${esc(ch)}</text>`
       );
     }
+    for (const g of inp.ghost) {
+      out.push(
+        `<text x="${g.pos.c * CELL + CELL / 2}" y="${g.pos.r * CELL + CELL / 2 + 1}" font-family="${esc(LETTER_FONT)}" font-size="22" font-weight="600" text-anchor="middle" dominant-baseline="central" fill="#9aa3b2">${esc(g.ch)}</text>`
+      );
+    }
     const seenClue = /* @__PURE__ */ new Set();
     for (const w of p.words) {
       const ck = posKey(w.clue);
@@ -973,6 +978,150 @@
     ta.style.height = `${ta.scrollHeight}px`;
   }
 
+  // src/core/dictionary.ts
+  var Dictionary = class {
+    constructor(raw) {
+      this.byLength = /* @__PURE__ */ new Map();
+      const words = raw.split("\n");
+      words.forEach((w, rank) => {
+        const letters = normalizeInput(w);
+        if (letters.length < 2) return;
+        let list = this.byLength.get(letters.length);
+        if (!list) this.byLength.set(letters.length, list = []);
+        list.push({ display: w.toUpperCase(), letters, rank });
+      });
+      this.size = words.length;
+    }
+    /**
+     * Passende Wörter für ein Muster (ein Eintrag pro Feld, '' = unbekannt),
+     * häufigste zuerst. `exclude` = Rätselformen, die schon im Rätsel stehen.
+     */
+    match(pattern, limit = 200, exclude) {
+      const list = this.byLength.get(pattern.length) ?? [];
+      const fixed = [];
+      pattern.forEach((ch, i) => ch && fixed.push([i, ch]));
+      const items = [];
+      let total = 0;
+      for (const e of list) {
+        let ok = true;
+        for (const [i, ch] of fixed) {
+          if (e.letters[i] !== ch) {
+            ok = false;
+            break;
+          }
+        }
+        if (!ok || exclude?.has(e.letters)) continue;
+        total++;
+        if (items.length < limit) items.push(e);
+      }
+      return { items, total };
+    }
+    /** Gibt es mindestens ein Wort für das Muster? (schnell, für Längen-Vorschläge) */
+    has(pattern, exclude) {
+      return this.match(pattern, 0, exclude).total;
+    }
+  };
+
+  // src/ui/suggest.ts
+  var VISIBLE = 9;
+  var MORE = 40;
+  var SuggestBar = class {
+    constructor(el, host) {
+      this.el = el;
+      this.host = host;
+      this.dict = null;
+      this.loading = false;
+      this.key = "";
+      this.items = [];
+      this.showMore = false;
+      el.addEventListener("pointerdown", (e) => e.preventDefault());
+      el.addEventListener("click", (e) => {
+        const t = e.target.closest("[data-act]");
+        if (!t) return;
+        const act = t.dataset.act;
+        if (act === "pick") host.pick(this.items[+t.dataset.i]);
+        else if (act === "expand") host.expand();
+        else if (act === "more") {
+          this.showMore = true;
+          this.key = "";
+          host.dictionaryReady();
+        } else if (act === "len") host.setLength(+t.dataset.len);
+      });
+      el.addEventListener("mouseover", (e) => {
+        const t = e.target.closest('[data-act="pick"]');
+        host.hover(t ? this.items[+t.dataset.i] : null);
+      });
+      el.addEventListener("mouseleave", () => host.hover(null));
+    }
+    /** Wörterbuch nachladen (per <script>, funktioniert auch ohne Server). */
+    ensureLoaded() {
+      if (this.dict || this.loading) return;
+      if (window.KWR_WORDS) {
+        this.dict = new Dictionary(window.KWR_WORDS);
+        return;
+      }
+      this.loading = true;
+      const s = document.createElement("script");
+      s.src = "data/woerter.js";
+      s.onload = () => {
+        this.loading = false;
+        if (window.KWR_WORDS) this.dict = new Dictionary(window.KWR_WORDS);
+        this.key = "";
+        this.host.dictionaryReady();
+      };
+      s.onerror = () => {
+        this.loading = false;
+        this.el.innerHTML = '<div class="sug-note">W\xF6rterbuch konnte nicht geladen werden</div>';
+      };
+      document.head.appendChild(s);
+    }
+    /** Eintrag für Zifferntaste 1–9 (oder null). */
+    itemForKey(n) {
+      return this.el.hidden ? null : this.items[n - 1] ?? null;
+    }
+    update(st) {
+      if (!st) {
+        this.el.hidden = true;
+        this.key = "";
+        this.items = [];
+        return;
+      }
+      this.el.hidden = false;
+      this.el.style.left = `${st.x}px`;
+      this.el.style.top = `${st.y}px`;
+      const key2 = `${st.wordId}|${st.pattern.join(",")}|${st.collapsed}|${!!this.dict}|${st.alts.map((a) => a.len).join(",")}|${this.showMore}|${st.keys}`;
+      if (key2 === this.key) return;
+      if (!this.key.startsWith(`${st.wordId}|`)) this.showMore = false;
+      this.key = key2;
+      if (st.collapsed) {
+        this.items = [];
+        this.el.innerHTML = '<button class="sug-chip" data-act="expand" tabindex="-1">Vorschl\xE4ge zeigen</button>';
+        return;
+      }
+      if (!this.dict) {
+        this.ensureLoaded();
+        this.items = [];
+        this.el.innerHTML = '<div class="sug-note">W\xF6rterbuch wird geladen \u2026</div>';
+        return;
+      }
+      const { items, total } = this.dict.match(st.pattern, this.showMore ? MORE : VISIBLE, st.exclude);
+      this.items = items;
+      const list = items.map(
+        (e, i) => `<li><button data-act="pick" data-i="${i}" tabindex="-1">${i < 9 && st.keys ? `<kbd>${i + 1}</kbd>` : '<kbd class="empty"></kbd>'}<span>${highlight(e, st.pattern)}</span></button></li>`
+      ).join("");
+      const more = !this.showMore && total > items.length ? `<button class="sug-more" data-act="more" tabindex="-1">mehr \u2026</button>` : "";
+      const alts = st.alts.length ? `<div class="sug-alt">Auch mit ${st.alts.map((a) => `<button data-act="len" data-len="${a.len}" tabindex="-1" title="${a.count} Treffer">${a.len}</button>`).join(" \xB7 ")} Buchstaben</div>` : "";
+      this.el.innerHTML = `
+      <div class="sug-head"><span>Vorschl\xE4ge</span><span class="sug-count">${total.toLocaleString("de-AT")}</span></div>
+      ${items.length ? `<ol class="sug-list">${list}</ol>${more}` : '<div class="sug-note">Keine passenden W\xF6rter</div>'}
+      ${alts}`;
+    }
+  };
+  function highlight(e, pattern) {
+    if (e.display.length !== pattern.length) return e.display;
+    return [...e.display].map((ch, i) => pattern[i] ? `<b>${ch}</b>` : ch).join("");
+  }
+
   // src/ui/storage.ts
   var PUZZLE_KEY = "kwr.puzzle.v1";
   var SETTINGS_KEY = "kwr.settings.v1";
@@ -1038,6 +1187,9 @@
       this.clip = null;
       this.lastCell = null;
       this.pasteTimer = 0;
+      /** Wort, für das Vorschläge trotz 0 bekannter Buchstaben angefordert wurden */
+      this.sugExpandedFor = null;
+      this.ghost = [];
       this.cursor = null;
       this.entry = null;
       this.drag = null;
@@ -1093,6 +1245,16 @@
       this.settings = loadSettings();
       this.el.svg.insertAdjacentHTML("afterbegin", gridPatternDefs());
       this.panel = new Panel(el.panel, this);
+      this.suggest = new SuggestBar(el.suggest, {
+        pick: (e) => this.pickSuggestion(e),
+        hover: (e) => this.hoverSuggestion(e),
+        expand: () => {
+          this.sugExpandedFor = this.selWordId;
+          this.render();
+        },
+        setLength: (len) => this.setWordLength(len),
+        dictionaryReady: () => this.render()
+      });
       this.bind();
       this.applySettings();
       requestAnimationFrame(() => {
@@ -1108,6 +1270,8 @@
       if (!sel) this.setSingle(null);
       for (const id of [...this.selIds]) if (!findWord(this.p, id)) this.selIds.delete(id);
       if (this.selWordId) this.selIds.add(this.selWordId);
+      const sug = this.suggestState();
+      if (!sug) this.ghost = [];
       const fixedKeys = /* @__PURE__ */ new Set();
       if (this.entry?.isNew && this.entry.phase === "letters" && sel) {
         const cells = wordCells(sel);
@@ -1146,6 +1310,7 @@
         selIds: shownIds,
         moveBad: mv ? mv.result.bad : [],
         conflicts: mv ? mv.result.conflicts : [],
+        ghost: this.ghost,
         marquee: mq ? { x: Math.min(mq.a.x, mq.b.x), y: Math.min(mq.a.y, mq.b.y), w: Math.abs(mq.a.x - mq.b.x), h: Math.abs(mq.a.y - mq.b.y) } : null,
         cursor: this.cursor,
         fixedKeys,
@@ -1161,6 +1326,7 @@
       });
       this.applyTransform();
       this.updateProgress(stats);
+      this.suggest.update(sug);
       this.panel.update();
       this.updateChrome();
       if (this.clueOpen) this.positionClueEditor();
@@ -1169,6 +1335,111 @@
       const { s, tx, ty } = this.view;
       this.el.world.setAttribute("transform", `translate(${tx} ${ty}) scale(${s})`);
       this.el.zoomLabel.textContent = `${Math.round(s * 100)} %`;
+    }
+    // =====================================================================
+    // Wortvorschläge
+    // =====================================================================
+    /** Vorschläge nur für das gerade bearbeitete, unvollständige Wort. */
+    suggestState() {
+      const w = findWord(this.p, this.selWordId);
+      if (!w || this.drag || this.selIds.size > 1) return null;
+      if (!this.cursor && !this.entry) return null;
+      const pattern = wordLetters(this.p, w);
+      if (pattern.every((l) => l)) return null;
+      const known = pattern.filter(Boolean).length;
+      const collapsed = known === 0 && this.sugExpandedFor !== w.id;
+      const cells = wordCells(w);
+      const size = CELL * this.view.s;
+      const r = this.el.svg.getBoundingClientRect();
+      const sx = (c) => c * size + this.view.tx;
+      const sy = (rr) => rr * size + this.view.ty;
+      const bw = 214;
+      const bh = this.el.suggest.offsetHeight || 320;
+      const first = cells[0];
+      const last = cells[cells.length - 1];
+      const options = w.dir === "across" ? [
+        { x: sx(first.c), y: sy(first.r + 1) + 8 },
+        // darunter
+        { x: sx(first.c), y: sy(first.r) - bh - 8 }
+        // darüber
+      ] : [
+        { x: sx(first.c + 1) + 8, y: sy(first.r) },
+        // rechts
+        { x: sx(first.c) - bw - 8, y: sy(first.r) }
+        // links
+      ];
+      const idx = buildIndex(this.p);
+      const covered = (o) => {
+        let n = 0;
+        const c0 = Math.floor((o.x - this.view.tx) / size);
+        const c1 = Math.floor((o.x + bw - this.view.tx) / size);
+        const r0 = Math.floor((o.y - this.view.ty) / size);
+        const r1 = Math.floor((o.y + bh - this.view.ty) / size);
+        for (let rr = r0; rr <= r1; rr++) for (let cc = c0; cc <= c1; cc++) if (idx.has(`${rr},${cc}`)) n++;
+        if (o.x < 0 || o.y < 0 || o.x + bw > r.width || o.y + bh > r.height) n += 1e3;
+        return n;
+      };
+      void last;
+      const best = options.reduce((a, b) => covered(b) < covered(a) ? b : a);
+      const x = clamp(best.x, 8, Math.max(8, r.width - bw - 8));
+      const y = clamp(best.y, 8, Math.max(8, r.height - 120));
+      const exclude = /* @__PURE__ */ new Set();
+      for (const o of this.p.words) if (o.id !== w.id && isComplete(this.p, o)) exclude.add(wordLetters(this.p, o).join(""));
+      const alts = [];
+      if (this.suggest.dict && !collapsed) {
+        for (let len = Math.max(2, w.length - 3); len <= w.length + 3; len++) {
+          if (len === w.length) continue;
+          const shape = { clue: w.clue, start: w.start, dir: w.dir, length: len, id: w.id };
+          if (!checkPlacement(this.p, shape, { frameUnlocked: this.frameUnlocked }).ok) continue;
+          const pat = wordCells(shape).map((c) => getLetter(this.p, c));
+          const count = this.suggest.dict.has(pat, exclude);
+          if (count) alts.push({ len, count });
+        }
+      }
+      return { wordId: w.id, pattern, x, y, collapsed, keys: !!this.cursor, exclude, alts };
+    }
+    pickSuggestion(e) {
+      const w = findWord(this.p, this.selWordId);
+      if (!w) return;
+      const cells = wordCells(w);
+      if (!this.entry?.isNew) this.history.record(this.p);
+      cells.forEach((c, i) => {
+        if (!getLetter(this.p, c)) setLetter(this.p, c, e.letters[i]);
+      });
+      this.ghost = [];
+      this.flash(`\u201E${e.display}\u201C \xFCbernommen`);
+      if (this.entry?.isNew && this.entry.phase === "letters") {
+        this.finishEntry();
+        this.changed();
+      } else {
+        if (!this.entry) this.cursor = null;
+        this.changed();
+      }
+    }
+    hoverSuggestion(e) {
+      const w = findWord(this.p, this.selWordId);
+      this.ghost = [];
+      if (e && w) {
+        wordCells(w).forEach((c, i) => {
+          if (!getLetter(this.p, c)) this.ghost.push({ pos: c, ch: e.letters[i] });
+        });
+      }
+      this.render();
+    }
+    /** „Auch mit n Buchstaben“ */
+    setWordLength(len) {
+      const w = findWord(this.p, this.selWordId);
+      if (!w) return;
+      if (!this.entry?.isNew) this.history.record(this.p);
+      w.length = len;
+      pruneLetters(this.p);
+      this.normalizeRect();
+      const cells = wordCells(w);
+      if (this.entry?.isNew) this.entry.fixed = fixedIndices(this.p, w);
+      if (this.cursor && !cells.some((c) => c.r === this.cursor.r && c.c === this.cursor.c)) {
+        this.cursor = cells.find((c) => !getLetter(this.p, c)) ?? cells[0];
+      }
+      this.changed();
     }
     updateProgress(st) {
       const el = this.el.progress;
@@ -2107,6 +2378,14 @@
           this.skip(e.shiftKey ? -1 : 1);
           return;
         }
+        if (/^[1-9]$/.test(e.key)) {
+          const item = this.suggest.itemForKey(+e.key);
+          if (item) {
+            e.preventDefault();
+            this.pickSuggestion(item);
+          }
+          return;
+        }
         if (e.key === "?") {
           e.preventDefault();
           this.skip(1);
@@ -2371,6 +2650,7 @@
     panel: $("#panel"),
     progress: $("#progress"),
     helpersMenu: $("#helpers-menu"),
+    suggest: $("#suggest"),
     sizeDialog: $("#size-dialog"),
     fileInput: $("#file-input")
   });

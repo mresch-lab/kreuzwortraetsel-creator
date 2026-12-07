@@ -19,6 +19,8 @@ import {
   wordsAtClue,
   growFrame,
   wordBounds,
+  wordLetters,
+  isComplete,
   minFrame,
   translate,
   FRAME_FIXED_MSG,
@@ -37,6 +39,8 @@ import { collectLetters, isClip, makeClip, placeGroup, without, type Clip, type 
 import { CELL, fitClue, isSplit, wordIssues } from './layout';
 import { LOCK_POS, frameHandles, gridPatternDefs, handlePos, renderWorld, type FrameBox, type FrameEdge, type Preview, type Proposal } from './render';
 import { Panel, type PanelHost } from './panel';
+import { SuggestBar, type SuggestState } from './suggest';
+import type { Entry as DictEntry } from '../core/dictionary';
 import { downloadPuzzle, loadPuzzle, loadSettings, readPuzzleFile, savePuzzle, saveSettings, type Settings } from './storage';
 
 // ---- Einstellungen für Einzel-Tweaks ----
@@ -105,6 +109,7 @@ export interface Elements {
   panel: HTMLElement;
   progress: HTMLElement;
   helpersMenu: HTMLElement;
+  suggest: HTMLElement;
   sizeDialog: HTMLDialogElement;
   fileInput: HTMLInputElement;
 }
@@ -120,6 +125,10 @@ export class Editor implements PanelHost {
   private clip: Clip | null = null;
   private lastCell: Pos | null = null;
   private pasteTimer = 0;
+  private suggest: SuggestBar;
+  /** Wort, für das Vorschläge trotz 0 bekannter Buchstaben angefordert wurden */
+  private sugExpandedFor: string | null = null;
+  private ghost: { pos: Pos; ch: string }[] = [];
   private cursor: Pos | null = null;
   private entry: Entry | null = null;
   private drag: Drag | null = null;
@@ -143,6 +152,16 @@ export class Editor implements PanelHost {
     this.settings = loadSettings();
     this.el.svg.insertAdjacentHTML('afterbegin', gridPatternDefs());
     this.panel = new Panel(el.panel, this);
+    this.suggest = new SuggestBar(el.suggest, {
+      pick: (e) => this.pickSuggestion(e),
+      hover: (e) => this.hoverSuggestion(e),
+      expand: () => {
+        this.sugExpandedFor = this.selWordId;
+        this.render();
+      },
+      setLength: (len) => this.setWordLength(len),
+      dictionaryReady: () => this.render(),
+    });
     this.bind();
     this.applySettings();
     requestAnimationFrame(() => {
@@ -160,6 +179,8 @@ export class Editor implements PanelHost {
     if (!sel) this.setSingle(null);
     for (const id of [...this.selIds]) if (!findWord(this.p, id)) this.selIds.delete(id);
     if (this.selWordId) this.selIds.add(this.selWordId);
+    const sug = this.suggestState();
+    if (!sug) this.ghost = [];
     const fixedKeys = new Set<string>();
     if (this.entry?.isNew && this.entry.phase === 'letters' && sel) {
       const cells = wordCells(sel);
@@ -205,6 +226,7 @@ export class Editor implements PanelHost {
       selIds: shownIds,
       moveBad: mv ? mv.result!.bad : [],
       conflicts: mv ? mv.result!.conflicts : [],
+      ghost: this.ghost,
       marquee: mq
         ? { x: Math.min(mq.a.x, mq.b.x), y: Math.min(mq.a.y, mq.b.y), w: Math.abs(mq.a.x - mq.b.x), h: Math.abs(mq.a.y - mq.b.y) }
         : null,
@@ -222,6 +244,7 @@ export class Editor implements PanelHost {
     });
     this.applyTransform();
     this.updateProgress(stats);
+    this.suggest.update(sug);
     this.panel.update();
     this.updateChrome();
     if (this.clueOpen) this.positionClueEditor();
@@ -231,6 +254,120 @@ export class Editor implements PanelHost {
     const { s, tx, ty } = this.view;
     this.el.world.setAttribute('transform', `translate(${tx} ${ty}) scale(${s})`);
     this.el.zoomLabel.textContent = `${Math.round(s * 100)} %`;
+  }
+
+  // =====================================================================
+  // Wortvorschläge
+  // =====================================================================
+
+  /** Vorschläge nur für das gerade bearbeitete, unvollständige Wort. */
+  private suggestState(): SuggestState | null {
+    const w = findWord(this.p, this.selWordId);
+    if (!w || this.drag || this.selIds.size > 1) return null;
+    if (!this.cursor && !this.entry) return null;
+    const pattern = wordLetters(this.p, w);
+    if (pattern.every((l) => l)) return null;
+    const known = pattern.filter(Boolean).length;
+    const collapsed = known === 0 && this.sugExpandedFor !== w.id;
+    // Position: unter einem waagrechten Wort, rechts neben einem senkrechten
+    const cells = wordCells(w);
+    const size = CELL * this.view.s;
+    const r = this.el.svg.getBoundingClientRect();
+    const sx = (c: number) => c * size + this.view.tx;
+    const sy = (rr: number) => rr * size + this.view.ty;
+    // Seite wählen, auf der die Leiste am wenigsten Felder verdeckt
+    const bw = 214;
+    const bh = this.el.suggest.offsetHeight || 320;
+    const first = cells[0];
+    const last = cells[cells.length - 1];
+    const options =
+      w.dir === 'across'
+        ? [
+            { x: sx(first.c), y: sy(first.r + 1) + 8 }, // darunter
+            { x: sx(first.c), y: sy(first.r) - bh - 8 }, // darüber
+          ]
+        : [
+            { x: sx(first.c + 1) + 8, y: sy(first.r) }, // rechts
+            { x: sx(first.c) - bw - 8, y: sy(first.r) }, // links
+          ];
+    const idx = buildIndex(this.p);
+    const covered = (o: { x: number; y: number }) => {
+      let n = 0;
+      const c0 = Math.floor((o.x - this.view.tx) / size);
+      const c1 = Math.floor((o.x + bw - this.view.tx) / size);
+      const r0 = Math.floor((o.y - this.view.ty) / size);
+      const r1 = Math.floor((o.y + bh - this.view.ty) / size);
+      for (let rr = r0; rr <= r1; rr++) for (let cc = c0; cc <= c1; cc++) if (idx.has(`${rr},${cc}`)) n++;
+      // außerhalb des sichtbaren Bereichs zählt als schlecht
+      if (o.x < 0 || o.y < 0 || o.x + bw > r.width || o.y + bh > r.height) n += 1000;
+      return n;
+    };
+    void last;
+    const best = options.reduce((a, b) => (covered(b) < covered(a) ? b : a));
+    const x = clamp(best.x, 8, Math.max(8, r.width - bw - 8));
+    const y = clamp(best.y, 8, Math.max(8, r.height - 120));
+    // bereits verwendete Wörter nicht nochmal vorschlagen
+    const exclude = new Set<string>();
+    for (const o of this.p.words) if (o.id !== w.id && isComplete(this.p, o)) exclude.add(wordLetters(this.p, o).join(''));
+    // andere Längen, für die es Treffer gibt und die Platz haben
+    const alts: { len: number; count: number }[] = [];
+    if (this.suggest.dict && !collapsed) {
+      for (let len = Math.max(2, w.length - 3); len <= w.length + 3; len++) {
+        if (len === w.length) continue;
+        const shape = { clue: w.clue, start: w.start, dir: w.dir, length: len, id: w.id };
+        if (!checkPlacement(this.p, shape, { frameUnlocked: this.frameUnlocked }).ok) continue;
+        const pat = wordCells(shape).map((c) => getLetter(this.p, c));
+        const count = this.suggest.dict.has(pat, exclude);
+        if (count) alts.push({ len, count });
+      }
+    }
+    return { wordId: w.id, pattern, x, y, collapsed, keys: !!this.cursor, exclude, alts };
+  }
+
+  private pickSuggestion(e: DictEntry): void {
+    const w = findWord(this.p, this.selWordId);
+    if (!w) return;
+    const cells = wordCells(w);
+    if (!this.entry?.isNew) this.history.record(this.p);
+    cells.forEach((c, i) => {
+      if (!getLetter(this.p, c)) setLetter(this.p, c, e.letters[i]);
+    });
+    this.ghost = [];
+    this.flash(`„${e.display}“ übernommen`);
+    if (this.entry?.isNew && this.entry.phase === 'letters') {
+      this.finishEntry();
+      this.changed();
+    } else {
+      if (!this.entry) this.cursor = null;
+      this.changed();
+    }
+  }
+
+  private hoverSuggestion(e: DictEntry | null): void {
+    const w = findWord(this.p, this.selWordId);
+    this.ghost = [];
+    if (e && w) {
+      wordCells(w).forEach((c, i) => {
+        if (!getLetter(this.p, c)) this.ghost.push({ pos: c, ch: e.letters[i] });
+      });
+    }
+    this.render();
+  }
+
+  /** „Auch mit n Buchstaben“ */
+  private setWordLength(len: number): void {
+    const w = findWord(this.p, this.selWordId);
+    if (!w) return;
+    if (!this.entry?.isNew) this.history.record(this.p);
+    w.length = len;
+    pruneLetters(this.p);
+    this.normalizeRect();
+    const cells = wordCells(w);
+    if (this.entry?.isNew) this.entry.fixed = fixedIndices(this.p, w);
+    if (this.cursor && !cells.some((c) => c.r === this.cursor!.r && c.c === this.cursor!.c)) {
+      this.cursor = cells.find((c) => !getLetter(this.p, c)) ?? cells[0];
+    }
+    this.changed();
   }
 
   private updateProgress(st: FrameStats | null): void {
@@ -1249,6 +1386,11 @@ export class Editor implements PanelHost {
     if (this.cursor) {
       if (e.key === 'Backspace') { e.preventDefault(); this.backspace(); return; }
       if (e.key === 'Tab') { e.preventDefault(); this.skip(e.shiftKey ? -1 : 1); return; }
+      if (/^[1-9]$/.test(e.key)) {
+        const item = this.suggest.itemForKey(+e.key);
+        if (item) { e.preventDefault(); this.pickSuggestion(item); }
+        return;
+      }
       if (e.key === '?') { e.preventDefault(); this.skip(1); return; }
       if (e.key === 'Delete') {
         e.preventDefault();

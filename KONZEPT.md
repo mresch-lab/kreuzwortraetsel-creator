@@ -102,6 +102,16 @@ Zellenmitte, dort die Spitze in Laufrichtung; Außenkante der Spitze bündig mit
 - **Entf** löscht, **Strg + C / X / V** kopiert/schneidet aus/fügt ein (auch zwischen Rätseln/Tabs).
   Eingefügt wird nahe der Maus an der ersten passenden Stelle; danach ist das Eingefügte markiert.
 
+### Wortvorschläge
+
+- Leiste neben dem gerade bearbeiteten Wort (Seite, die am wenigsten verdeckt), sobald mind. 1 Buchstabe bekannt ist;
+  bei 0 Buchstaben nur Knopf „Vorschläge zeigen“. Schon verwendete Wörter werden nicht vorgeschlagen.
+- Maus darüber = graue Vorschau im Rätsel, Klick oder Taste 1–9 = übernehmen (Tasten nur in der Buchstaben-Eingabe).
+- Filtert live mit jedem Buchstaben; „Auch mit n Buchstaben“ ändert die Wortlänge, wo Platz und Treffer sind.
+- Wörterbuch: `data/woerter.js` (~144 000 Wörter nach Häufigkeit) aus FrequencyWords (OpenSubtitles, CC BY-SA 4.0),
+  erzeugt mit `scripts/build-wordlist.py`, kleine Sperrliste `scripts/blocklist.txt`. Wird erst bei Bedarf geladen.
+  Schwäche: Untertitel enthalten auch Namen und gebeugte Formen – Qualität später mit weiteren freien Quellen verbessern.
+
 ### Fragenliste
 
 - Ein-/ausklappbares Seitenpanel rechts (Icon in der Werkzeugleiste).
@@ -122,15 +132,9 @@ Nicht durch kräftiges Einfärben, **niemals rot**. Rahmen oder dezente Hinterle
 
 - **Wort platzieren**: Wort eintippen, mögliche Positionen werden angezeigt (nur Stellen, die bestehende
   Wörter kreuzen und Platz für das Fragekästchen haben), per Maus ablegen.
-- **Wortvorschläge** (nächster Schritt, braucht Wörterbuch):
-  - Erscheinen nach dem Aufziehen, sobald mindestens **1 Buchstabe** bekannt ist (eigene oder fixe),
-    als schmale Leiste nahe am Wort, ohne es zu verdecken (Frage-Feld oberhalb, Vorschläge unter/neben dem Wort).
-  - Maus darüber = graue Vorschau im Rätsel, Klick oder Taste 1–9 = übernehmen.
-  - Filtern live mit jedem getippten Buchstaben (Muster aus allen bekannten Buchstaben).
-  - Optional „auch mit 4 · 6 Buchstaben“, wo Platz ist. Bei 0 Buchstaben nur auf Knopfdruck.
-  - Auch bei Klick auf ein unvollständiges bestehendes Wort.
-- **Wörterbuch** aus freien Quellen (Wiktionary, Wikidata für Eigennamen, Häufigkeitslisten),
-  vorverarbeitet zu einer kompakten Liste, Suche im Browser (Web Worker). Keine Kreuzworträtsel-Seiten auslesen.
+- **Wörterbuch verbessern**: Grundformen (Wiktionary), Eigennamen mit Kategorie (Wikidata: Flüsse, Orte …).
+  Keine Kreuzworträtsel-Seiten auslesen.
+- **Engpässe** anzeigen (Felder, für die kaum noch Wörter passen).
 - **Lösungswort**: Buchstaben umkreist mit Zahl links oben, Lösungszeile; Lösungswort vorgeben oder frei markieren.
 - **Export**: A4-PDF mit fixen Millimeter-Maßen, Lösungsblatt.
 - **Online lösen** im Browser.

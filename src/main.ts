@@ -16,6 +16,7 @@ const editor = new Editor({
   panel: $('#panel'),
   progress: $('#progress'),
   helpersMenu: $('#helpers-menu'),
+  suggest: $('#suggest'),
   sizeDialog: $('#size-dialog'),
   fileInput: $('#file-input'),
 });

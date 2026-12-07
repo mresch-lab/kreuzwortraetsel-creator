@@ -1,0 +1,61 @@
+/**
+ * Wörterbuch: Mustersuche („?A??E“) über eine nach Häufigkeit sortierte Wortliste.
+ * Kein DOM-Code – das Laden der Datei erledigt die Oberfläche.
+ */
+import { normalizeInput } from './model';
+
+export interface Entry {
+  /** Anzeige mit Umlauten, z. B. „ÄRGER“ */
+  display: string;
+  /** Rätselform, z. B. „AERGER“ */
+  letters: string;
+  /** 0 = häufigstes Wort */
+  rank: number;
+}
+
+export class Dictionary {
+  private byLength = new Map<number, Entry[]>();
+  readonly size: number;
+
+  constructor(raw: string) {
+    const words = raw.split('\n');
+    words.forEach((w, rank) => {
+      const letters = normalizeInput(w);
+      if (letters.length < 2) return;
+      let list = this.byLength.get(letters.length);
+      if (!list) this.byLength.set(letters.length, (list = []));
+      list.push({ display: w.toUpperCase(), letters, rank });
+    });
+    this.size = words.length;
+  }
+
+  /**
+   * Passende Wörter für ein Muster (ein Eintrag pro Feld, '' = unbekannt),
+   * häufigste zuerst. `exclude` = Rätselformen, die schon im Rätsel stehen.
+   */
+  match(pattern: string[], limit = 200, exclude?: Set<string>): { items: Entry[]; total: number } {
+    const list = this.byLength.get(pattern.length) ?? [];
+    const fixed: [number, string][] = [];
+    pattern.forEach((ch, i) => ch && fixed.push([i, ch]));
+    const items: Entry[] = [];
+    let total = 0;
+    for (const e of list) {
+      let ok = true;
+      for (const [i, ch] of fixed) {
+        if (e.letters[i] !== ch) {
+          ok = false;
+          break;
+        }
+      }
+      if (!ok || exclude?.has(e.letters)) continue;
+      total++;
+      if (items.length < limit) items.push(e);
+    }
+    return { items, total };
+  }
+
+  /** Gibt es mindestens ein Wort für das Muster? (schnell, für Längen-Vorschläge) */
+  has(pattern: string[], exclude?: Set<string>): number {
+    return this.match(pattern, 0, exclude).total;
+  }
+}

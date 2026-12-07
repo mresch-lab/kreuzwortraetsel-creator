@@ -29,6 +29,7 @@ Das fertig gebaute Programm liegt in `dist/app.js` und ist im Repo enthalten.
 | Rahmen vergrößern | Anfasser rechts / unten / Ecke ziehen (Rechteck: links und oben fix, Klick aufs Schloss entsperrt) |
 | Offene Reihe schließen | Klick aufs blaue „+“, oder „+“ ziehen, um das Wort zu verlängern |
 | Verschieben / Zoomen | Mausrad bzw. Leertaste + Ziehen / Strg + Mausrad |
+| Wortvorschläge | Erscheinen beim Eintippen; Klick oder Taste 1–9 übernimmt |
 | Rückgängig | Strg + Z / Strg + Y |
 
 Trennstellen in Fragen: `|` (z. B. `Zigaret|ten|an|zünder`), fester Umbruch mit Shift + Enter.
@@ -48,3 +49,9 @@ npm run typecheck
 - `src/ui/` – Zeichnung (SVG), Maus/Tastatur, Fragenliste, Speichern
 - `styles.css` – Aussehen; Farben zentral oben in `:root`
 - Feinabstimmungen (Farben, Schriftgrößen, Zoom-Grenzen) stehen jeweils kommentiert oben in `src/ui/render.ts`, `src/ui/layout.ts` und `src/ui/editor.ts`
+
+## Wortliste
+
+`data/woerter.js` wird mit `scripts/build-wordlist.py` erzeugt (Anleitung im Skript).
+Quelle: [FrequencyWords](https://github.com/hermitdave/FrequencyWords) von Hermit Dave (OpenSubtitles),
+Lizenz [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) – die bearbeitete Liste steht unter derselben Lizenz.
