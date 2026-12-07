@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Kreuzworträtsel Creator</title>
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2316181d'/%3E%3Crect x='17' y='5' width='10' height='10' fill='%23fff'/%3E%3Crect x='5' y='17' width='10' height='10' fill='%23fff'/%3E%3Crect x='17' y='17' width='10' height='10' fill='%23fff'/%3E%3C/svg%3E" />
+</head>
+<body>
+  <!-- Symbole (werden per <use> bzw. url(#…) verwendet) -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <marker id="mini-arrow" viewBox="0 0 6 6" refX="3" refY="3" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+        <path d="M0 0 L6 3 L0 6 z" fill="currentColor" stroke="none" />
+      </marker>
+    </defs>
+  </svg>
+
+  <header class="toolbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+      <span class="brand-name">Kreuzworträtsel Creator</span>
+    </div>
+
+    <div class="tool-group">
+      <button class="tool" data-action="new" title="Neues Rätsel">
+        <svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M12 11v7M8.5 14.5h7"/></svg>
+        <span>Neu</span>
+      </button>
+      <button class="tool" data-action="open" title="Rätseldatei öffnen">
+        <svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+        <span>Öffnen</span>
+      </button>
+      <button class="tool" data-action="save" title="Als Datei speichern">
+        <svg viewBox="0 0 24 24"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>
+        <span>Speichern</span>
+      </button>
+    </div>
+
+    <div class="tool-group">
+      <button class="tool icon" data-action="undo" title="Rückgängig (Strg + Z)">
+        <svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+      </button>
+      <button class="tool icon" data-action="redo" title="Wiederholen (Strg + Y)">
+        <svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg>
+      </button>
+      <button class="tool icon" data-action="delete" title="Gewähltes Wort löschen (Entf)">
+        <svg viewBox="0 0 24 24"><path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 13h10l1-13"/><path d="M9 7V4h6v3"/></svg>
+      </button>
+    </div>
+
+    <div class="tool-group">
+      <button class="tool" data-action="frame" title="Rahmengröße (Zielgröße des Rätsels)">
+        <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="1"/><path d="M4 9.3h16M4 14.6h16M9.3 4v16M14.6 4v16" opacity=".45"/></svg>
+        <span>Rahmen</span>
+      </button>
+      <label class="toggle" title="Wörter dürfen über den Rahmen hinausgehen">
+        <input type="checkbox" data-setting="extend" /><span class="switch"></span>Raster erweitern
+      </label>
+      <label class="toggle" title="Unvollständige Wörter, fehlende oder zu lange Fragen markieren">
+        <input type="checkbox" data-setting="validate" /><span class="switch"></span>Prüfung
+      </label>
+    </div>
+
+    <div class="spacer"></div>
+
+    <div class="tool-group">
+      <button class="tool icon" data-action="zoom-out" title="Verkleinern">
+        <svg viewBox="0 0 24 24"><path d="M6 12h12"/></svg>
+      </button>
+      <span id="zoom-label" class="zoom-label">100 %</span>
+      <button class="tool icon" data-action="zoom-in" title="Vergrößern">
+        <svg viewBox="0 0 24 24"><path d="M6 12h12M12 6v12"/></svg>
+      </button>
+      <button class="tool icon" data-action="fit" title="Ganzes Rätsel anzeigen (Strg + 0)">
+        <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+      </button>
+    </div>
+
+    <div class="tool-group">
+      <button class="tool" data-action="panel" title="Fragenliste ein-/ausblenden">
+        <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg>
+        <span>Fragen</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <div id="canvas" class="canvas" tabindex="-1">
+      <svg id="board" xmlns="http://www.w3.org/2000/svg"><g id="world"></g></svg>
+      <div id="clue-editor" class="clue-editor" hidden>
+        <textarea id="clue-input" rows="3" placeholder="Frage eingeben …" spellcheck="true"></textarea>
+        <div id="clue-hint" class="clue-hint"></div>
+      </div>
+    </div>
+
+    <aside id="panel" class="panel">
+      <div class="panel-head">
+        <h2>Fragen</h2>
+        <span class="panel-count"></span>
+      </div>
+      <label class="panel-filter"><input type="checkbox" id="only-incomplete" /> nur offene anzeigen</label>
+      <ul class="clue-list"></ul>
+      <p class="panel-empty"></p>
+    </aside>
+  </main>
+
+  <footer class="statusbar">
+    <span id="status"></span>
+    <span id="stats"></span>
+  </footer>
+
+  <dialog id="size-dialog">
+    <form method="dialog">
+      <h3 id="size-title">Neues Rätsel</h3>
+      <div class="size-fields">
+        <label>Spalten <input id="size-cols" type="number" min="3" max="80" /></label>
+        <span class="times">×</span>
+        <label>Zeilen <input id="size-rows" type="number" min="3" max="80" /></label>
+      </div>
+      <p id="size-note" class="note"></p>
+      <menu>
+        <button type="button" class="btn" onclick="this.closest('dialog').close('cancel')">Abbrechen</button>
+        <button value="ok" class="btn primary">OK</button>
+      </menu>
+    </form>
+  </dialog>
+
+  <input id="file-input" type="file" accept=".json,application/json" hidden />
+
+  <script src="dist/app.js"></script>
+</body>
+</html>

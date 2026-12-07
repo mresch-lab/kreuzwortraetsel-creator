@@ -1,0 +1,278 @@
+/**
+ * Zeichnet das Rätsel als SVG (als String, wird in <g id="world"> gesetzt).
+ * Farben/Größen für Einzel-Tweaks stehen oben gesammelt.
+ */
+import {
+  buildIndex,
+  contentBounds,
+  getLetter,
+  isStraight,
+  key,
+  posKey,
+  startPos,
+  wordCells,
+  wordsAtClue,
+  type Pos,
+  type Puzzle,
+  type Word,
+  type WordShape,
+} from '../core/model';
+import { plainText } from '../core/textfit';
+import { CELL, CLUE_FONT, CLUE_WEIGHT, LETTER_FONT, clueTextBox, fitClue, wordIssues } from './layout';
+
+// ---- Farben (bewusst kein Rot) ----
+const COLOR = {
+  ink: '#16181d',
+  gridLine: '#d5d9e0',
+  frame: '#3a3f4b',
+  letter: '#16181d',
+  clueBg: '#16181d',
+  clueText: '#ffffff',
+  accent: '#2f6bff',
+  accentSoft: 'rgba(47,107,255,0.10)',
+  accentCursor: 'rgba(47,107,255,0.26)',
+  fixed: 'rgba(22,24,29,0.07)',
+  warn: '#e0a100',
+  warnSoft: 'rgba(224,161,0,0.18)',
+};
+
+/** Leerer Rand (in Feldern) um Rahmen und Inhalt, auf dem man weiterzeichnen kann. */
+export const PAD = 6;
+
+export interface Preview {
+  shape: WordShape;
+  ok: boolean;
+  badCells: Pos[];
+}
+
+export interface RenderInput {
+  p: Puzzle;
+  selWordId: string | null;
+  cursor: Pos | null;
+  /** Felder, die beim Eintippen übersprungen werden (fix durch Kreuzung) */
+  fixedKeys: Set<string>;
+  preview: Preview | null;
+  validate: boolean;
+  extend: boolean;
+  showHandle: boolean;
+}
+
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const rect = (r: number, c: number, attrs: string) =>
+  `<rect x="${c * CELL}" y="${r * CELL}" width="${CELL}" height="${CELL}" ${attrs}/>`;
+
+export function renderWorld(inp: RenderInput): string {
+  const { p } = inp;
+  const out: string[] = [];
+  const idx = buildIndex(p);
+  const b = contentBounds(p);
+  const sel = p.words.find((w) => w.id === inp.selWordId);
+
+  // 1) Hintergrund-Raster (Zeichenfläche)
+  const gx = (b.minC - PAD) * CELL;
+  const gy = (b.minR - PAD) * CELL;
+  const gw = (b.maxC - b.minC + 1 + 2 * PAD) * CELL;
+  const gh = (b.maxR - b.minR + 1 + 2 * PAD) * CELL;
+  // Fläche innerhalb des Rahmens weiß, darüber das Raster
+  out.push(`<rect x="0" y="0" width="${p.frame.cols * CELL}" height="${p.frame.rows * CELL}" fill="#ffffff"/>`);
+  out.push(`<rect x="${gx}" y="${gy}" width="${gw}" height="${gh}" fill="url(#grid)" />`);
+
+  // 2) Buchstabenfelder
+  for (const [k, info] of idx) {
+    if (info.letterWords.length === 0) continue;
+    const [r, c] = k.split(',').map(Number);
+    out.push(rect(r, c, `fill="#fff" stroke="${COLOR.ink}" stroke-width="1"`));
+  }
+
+  // 3) Markierungen: fixe Felder, gewähltes Wort, Cursor
+  for (const k of inp.fixedKeys) {
+    const [r, c] = k.split(',').map(Number);
+    out.push(rect(r, c, `fill="${COLOR.fixed}"`));
+  }
+  if (sel) {
+    for (const c of wordCells(sel)) out.push(rect(c.r, c.c, `fill="${COLOR.accentSoft}"`));
+  }
+  if (inp.cursor) out.push(rect(inp.cursor.r, inp.cursor.c, `fill="${COLOR.accentCursor}"`));
+
+  // 4) Buchstaben
+  for (const [k, info] of idx) {
+    if (info.letterWords.length === 0) continue;
+    const ch = p.letters[k];
+    if (!ch) continue;
+    const [r, c] = k.split(',').map(Number);
+    out.push(
+      `<text x="${c * CELL + CELL / 2}" y="${r * CELL + CELL / 2 + 1}" class="letter" font-family="${esc(LETTER_FONT)}" font-size="22" font-weight="600" text-anchor="middle" dominant-baseline="central" fill="${COLOR.letter}">${esc(ch)}</text>`,
+    );
+  }
+
+  // 5) Fragekästchen
+  const seenClue = new Set<string>();
+  for (const w of p.words) {
+    const ck = posKey(w.clue);
+    if (seenClue.has(ck)) continue;
+    seenClue.add(ck);
+    out.push(renderClueCell(p, w.clue, inp));
+  }
+
+  // 6) Pfeile
+  for (const w of p.words) out.push(renderArrow(w, wordsAtClue(p, w.clue).length > 1));
+
+  // 7) Cursor-Rahmen
+  if (inp.cursor) {
+    const { r, c } = inp.cursor;
+    out.push(
+      `<rect x="${c * CELL + 1.5}" y="${r * CELL + 1.5}" width="${CELL - 3}" height="${CELL - 3}" fill="none" stroke="${COLOR.accent}" stroke-width="2.5" rx="2"/>`,
+    );
+  }
+
+  // 8) Rahmen (Zielgröße)
+  out.push(
+    `<rect x="0" y="0" width="${p.frame.cols * CELL}" height="${p.frame.rows * CELL}" fill="none" stroke="${COLOR.frame}" stroke-width="3" ${inp.extend ? 'stroke-dasharray="10 6"' : ''} pointer-events="none"/>`,
+  );
+
+  // 9) Vorschau beim Ziehen
+  if (inp.preview) out.push(renderPreview(inp.preview));
+
+  // 10) Anfasser für die Wortlänge
+  if (inp.showHandle && sel) {
+    const h = handlePos(sel);
+    out.push(
+      `<circle class="len-handle" cx="${h.x}" cy="${h.y}" r="6" fill="#fff" stroke="${COLOR.accent}" stroke-width="2.5"/>`,
+    );
+  }
+
+  return out.join('');
+}
+
+function renderClueCell(p: Puzzle, pos: Pos, inp: RenderInput): string {
+  const ws = wordsAtClue(p, pos);
+  const x0 = pos.c * CELL;
+  const y0 = pos.r * CELL;
+  const split = ws.length > 1;
+  const parts: string[] = [];
+  parts.push(rect(pos.r, pos.c, `fill="${COLOR.clueBg}" stroke="${COLOR.ink}" stroke-width="1"`));
+  if (split) {
+    parts.push(
+      `<line x1="${x0 + 3}" y1="${y0 + CELL / 2}" x2="${x0 + CELL - 3}" y2="${y0 + CELL / 2}" stroke="#fff" stroke-width="0.8" opacity="0.85"/>`,
+    );
+  }
+  ws.forEach((w, i) => {
+    const half = (i === 0 ? 0 : 1) as 0 | 1;
+    const box = clueTextBox(split, half);
+    const fit = fitClue(w.text, split);
+    const lh = fit.size * 1.08;
+    const total = Math.min(fit.lines.length * lh, box.h);
+    const top = y0 + box.y + (box.h - total) / 2 + fit.size * 0.86;
+    const cx = x0 + box.x + box.w / 2;
+    // Was nicht hineinpasst, wird abgeschnitten („…“) – die Prüfung meldet es
+    let lines = fit.lines;
+    if (fit.overflow) {
+      const max = Math.max(1, Math.floor(box.h / lh));
+      if (lines.length > max) lines = [...lines.slice(0, max - 1), lines[max - 1].replace(/-?$/, '') + '…'];
+    }
+    const tspans = lines
+      .map((l, j) => `<tspan x="${cx}" y="${top + j * lh}">${esc(plainText(l))}</tspan>`)
+      .join('');
+    parts.push(
+      `<text class="clue" font-family="${esc(CLUE_FONT)}" font-weight="${CLUE_WEIGHT}" font-stretch="condensed" font-size="${fit.size}" fill="${COLOR.clueText}" text-anchor="middle">${tspans}</text>`,
+    );
+    // Auswahl
+    if (w.id === inp.selWordId) {
+      const hy = split ? y0 + box.y - 0.5 : y0 + 1.5;
+      const hh = split ? CELL / 2 - 2 : CELL - 3;
+      parts.push(
+        `<rect x="${x0 + 1.5}" y="${hy}" width="${CELL - 3}" height="${hh}" fill="none" stroke="${COLOR.accent}" stroke-width="2.5" rx="2"/>`,
+      );
+    }
+    // Prüfung
+    if (inp.validate && wordIssues(p, w).length) {
+      const my = split ? y0 + box.y + 3 : y0 + 5;
+      parts.push(`<circle cx="${x0 + CELL - 5}" cy="${my}" r="3" fill="${COLOR.warn}" stroke="#16181d" stroke-width="0.8"/>`);
+    }
+  });
+  return parts.join('');
+}
+
+/** Pfeile wie in gedruckten Schwedenrätseln: kleine Dreiecke, geknickte mit kurzer Linie. */
+function renderArrow(w: Word, split: boolean): string {
+  const s = startPos(w);
+  const x = s.c * CELL;
+  const y = s.r * CELL;
+  const tri = (pts: number[][]) =>
+    `<polygon points="${pts.map((p) => p.join(',')).join(' ')}" fill="${COLOR.ink}"/>`;
+  const line = (pts: number[][]) =>
+    `<polyline points="${pts.map((p) => p.join(',')).join(' ')}" fill="none" stroke="${COLOR.ink}" stroke-width="1.3"/>`;
+  const T = 4.2; // halbe Dreiecksbreite
+  const L = 6.5; // Dreieckslänge
+
+  if (isStraight(w)) {
+    if (w.dir === 'across') {
+      // Frage links daneben, Pfeil nach rechts; bei geteiltem Kästchen auf Höhe der oberen Hälfte
+      const yc = split ? y + CELL / 4 : y + CELL / 2;
+      return tri([[x, yc - T], [x + L, yc], [x, yc + T]]);
+    }
+    const xc = x + CELL / 2;
+    return tri([[xc - T, y], [xc + T, y], [xc, y + L]]);
+  }
+  const a = 6; // Abstand der Knicklinie vom Rand
+  const k = 7.5; // Länge bis zum Knick
+  switch (w.start) {
+    case 'below': // beginnt unter der Frage, läuft nach rechts
+      return line([[x + a, y], [x + a, y + k], [x + a + 3, y + k]]) + tri([[x + a + 3, y + k - T], [x + a + 3 + L, y + k], [x + a + 3, y + k + T]]);
+    case 'above': // beginnt über der Frage, läuft nach rechts
+      return line([[x + a, y + CELL], [x + a, y + CELL - k], [x + a + 3, y + CELL - k]]) + tri([[x + a + 3, y + CELL - k - T], [x + a + 3 + L, y + CELL - k], [x + a + 3, y + CELL - k + T]]);
+    case 'right': // beginnt rechts der Frage, läuft nach unten
+      return line([[x, y + a], [x + k, y + a], [x + k, y + a + 3]]) + tri([[x + k - T, y + a + 3], [x + k + T, y + a + 3], [x + k, y + a + 3 + L]]);
+    case 'left': // beginnt links der Frage, läuft nach unten
+      return line([[x + CELL, y + a], [x + CELL - k, y + a], [x + CELL - k, y + a + 3]]) + tri([[x + CELL - k - T, y + a + 3], [x + CELL - k + T, y + a + 3], [x + CELL - k, y + a + 3 + L]]);
+  }
+  return '';
+}
+
+function renderPreview(pv: Preview): string {
+  const out: string[] = [];
+  const bad = new Set(pv.badCells.map(posKey));
+  const stroke = pv.ok ? COLOR.accent : COLOR.warn;
+  const c = pv.shape.clue;
+  out.push(
+    `<rect x="${c.c * CELL + 1}" y="${c.r * CELL + 1}" width="${CELL - 2}" height="${CELL - 2}" fill="${pv.ok ? 'rgba(22,24,29,0.75)' : COLOR.warnSoft}" stroke="${stroke}" stroke-width="2" rx="2"/>`,
+  );
+  for (const cell of wordCells(pv.shape)) {
+    const isBad = bad.has(posKey(cell));
+    out.push(
+      `<rect x="${cell.c * CELL + 1.5}" y="${cell.r * CELL + 1.5}" width="${CELL - 3}" height="${CELL - 3}" fill="${isBad ? COLOR.warnSoft : 'rgba(47,107,255,0.08)'}" stroke="${isBad ? COLOR.warn : stroke}" stroke-width="2" stroke-dasharray="5 3" rx="2"/>`,
+    );
+  }
+  for (const cell of pv.badCells) {
+    if (wordCells(pv.shape).some((w) => w.r === cell.r && w.c === cell.c) || (cell.r === c.r && cell.c === c.c)) continue;
+    out.push(
+      `<rect x="${cell.c * CELL + 1.5}" y="${cell.r * CELL + 1.5}" width="${CELL - 3}" height="${CELL - 3}" fill="${COLOR.warnSoft}" stroke="${COLOR.warn}" stroke-width="2" rx="2"/>`,
+    );
+  }
+  out.push(renderArrow({ ...pv.shape, id: '', text: '' }, false));
+  // Länge anzeigen
+  const cells = wordCells(pv.shape);
+  const last = cells[cells.length - 1];
+  if (last) {
+    out.push(
+      `<g pointer-events="none"><rect x="${last.c * CELL + CELL - 4}" y="${last.r * CELL + CELL - 4}" width="20" height="16" rx="8" fill="${stroke}"/><text x="${last.c * CELL + CELL + 6}" y="${last.r * CELL + CELL + 4.5}" font-family="${esc(LETTER_FONT)}" font-size="10" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="central">${pv.shape.length}</text></g>`,
+    );
+  }
+  return out.join('');
+}
+
+/** Position des Längen-Anfassers: Mitte der Außenkante des letzten Feldes. */
+export function handlePos(w: Word): { x: number; y: number } {
+  const cells = wordCells(w);
+  const last = cells[cells.length - 1];
+  return w.dir === 'across'
+    ? { x: (last.c + 1) * CELL, y: last.r * CELL + CELL / 2 }
+    : { x: last.c * CELL + CELL / 2, y: (last.r + 1) * CELL };
+}
+
+export function gridPatternDefs(): string {
+  return `<defs><pattern id="grid" width="${CELL}" height="${CELL}" patternUnits="userSpaceOnUse"><path d="M ${CELL} 0 L 0 0 0 ${CELL}" fill="none" stroke="${COLOR.gridLine}" stroke-width="1"/></pattern></defs>`;
+}
+
+export { key };
+export const letterAt = getLetter;

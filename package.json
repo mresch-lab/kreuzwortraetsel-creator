@@ -1,0 +1,15 @@
+{
+  "name": "kreuzwortraetsel-creator",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Browserbasierter Editor für Schwedenrätsel",
+  "scripts": {
+    "build": "esbuild src/main.ts --bundle --format=iife --target=es2020 --sourcemap --outfile=dist/app.js",
+    "watch": "esbuild src/main.ts --bundle --format=iife --target=es2020 --sourcemap --outfile=dist/app.js --watch",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.0",
+    "typescript": "^6.0.0"
+  }
+}

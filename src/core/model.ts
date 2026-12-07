@@ -1,0 +1,315 @@
+/**
+ * Datenmodell und Regeln des Schwedenrätsels.
+ * Kein DOM-Code hier: alles, was das Rätsel selbst betrifft, lebt in src/core/.
+ */
+
+export type Dir = 'across' | 'down';
+/** Auf welcher Seite des Fragekästchens das Wort beginnt. */
+export type Side = 'right' | 'below' | 'above' | 'left';
+
+export interface Pos {
+  r: number;
+  c: number;
+}
+
+export interface Word {
+  id: string;
+  /** Position des Fragekästchens */
+  clue: Pos;
+  start: Side;
+  dir: Dir;
+  length: number;
+  /** Fragetext. „|“ markiert eine mögliche Trennstelle, „\n“ einen festen Umbruch. */
+  text: string;
+}
+
+export interface Frame {
+  rows: number;
+  cols: number;
+}
+
+export interface Puzzle {
+  version: 1;
+  frame: Frame;
+  words: Word[];
+  /** Buchstaben pro Feld, Schlüssel "r,c". Leere Felder haben keinen Eintrag. */
+  letters: Record<string, string>;
+}
+
+export type WordShape = Omit<Word, 'id' | 'text'> & { id?: string };
+
+export const key = (r: number, c: number): string => `${r},${c}`;
+export const posKey = (p: Pos): string => key(p.r, p.c);
+
+const SIDE_OFFSET: Record<Side, Pos> = {
+  right: { r: 0, c: 1 },
+  below: { r: 1, c: 0 },
+  above: { r: -1, c: 0 },
+  left: { r: 0, c: -1 },
+};
+
+export const DIR_STEP: Record<Dir, Pos> = {
+  across: { r: 0, c: 1 },
+  down: { r: 1, c: 0 },
+};
+
+/** Die 6 erlaubten Pfeilvarianten (siehe KONZEPT.md). */
+export const VALID_ARROWS: ReadonlyArray<readonly [Side, Dir]> = [
+  ['right', 'across'],
+  ['below', 'down'],
+  ['below', 'across'],
+  ['above', 'across'],
+  ['right', 'down'],
+  ['left', 'down'],
+];
+
+export function isValidArrow(start: Side, dir: Dir): boolean {
+  return VALID_ARROWS.some(([s, d]) => s === start && d === dir);
+}
+
+export function isStraight(w: Pick<Word, 'start' | 'dir'>): boolean {
+  return (w.start === 'right' && w.dir === 'across') || (w.start === 'below' && w.dir === 'down');
+}
+
+export function startPos(w: Pick<Word, 'clue' | 'start'>): Pos {
+  const o = SIDE_OFFSET[w.start];
+  return { r: w.clue.r + o.r, c: w.clue.c + o.c };
+}
+
+export function wordCells(w: Pick<Word, 'clue' | 'start' | 'dir' | 'length'>): Pos[] {
+  const s = startPos(w);
+  const st = DIR_STEP[w.dir];
+  const out: Pos[] = [];
+  for (let i = 0; i < w.length; i++) out.push({ r: s.r + st.r * i, c: s.c + st.c * i });
+  return out;
+}
+
+export function newPuzzle(rows: number, cols: number): Puzzle {
+  return { version: 1, frame: { rows, cols }, words: [], letters: {} };
+}
+
+export function uid(): string {
+  return Math.random().toString(36).slice(2, 10);
+}
+
+export interface CellInfo {
+  clueWords: Word[];
+  letterWords: Word[];
+}
+
+/** Welche Wörter liegen auf welchem Feld? */
+export function buildIndex(p: Puzzle, ignoreId?: string): Map<string, CellInfo> {
+  const idx = new Map<string, CellInfo>();
+  const get = (k: string) => {
+    let i = idx.get(k);
+    if (!i) idx.set(k, (i = { clueWords: [], letterWords: [] }));
+    return i;
+  };
+  for (const w of p.words) {
+    if (w.id === ignoreId) continue;
+    get(posKey(w.clue)).clueWords.push(w);
+    for (const c of wordCells(w)) get(posKey(c)).letterWords.push(w);
+  }
+  return idx;
+}
+
+export function findWord(p: Puzzle, id: string | null | undefined): Word | undefined {
+  return id ? p.words.find((w) => w.id === id) : undefined;
+}
+
+export function getLetter(p: Puzzle, pos: Pos): string {
+  return p.letters[posKey(pos)] ?? '';
+}
+
+export function wordLetters(p: Puzzle, w: Word): string[] {
+  return wordCells(w).map((c) => getLetter(p, c));
+}
+
+export function isComplete(p: Puzzle, w: Word): boolean {
+  return wordLetters(p, w).every((l) => l !== '');
+}
+
+/** Felder des Wortes, die schon durch ein kreuzendes Wort mit Buchstaben belegt sind. */
+export function fixedIndices(p: Puzzle, w: Word): Set<number> {
+  const idx = buildIndex(p, w.id);
+  const out = new Set<number>();
+  wordCells(w).forEach((c, i) => {
+    const info = idx.get(posKey(c));
+    if (info && info.letterWords.length > 0 && getLetter(p, c) !== '') out.add(i);
+  });
+  return out;
+}
+
+export interface PlacementResult {
+  ok: boolean;
+  reason?: string;
+  badCells: Pos[];
+}
+
+function inFrame(p: Puzzle, pos: Pos): boolean {
+  return pos.r >= 0 && pos.c >= 0 && pos.r < p.frame.rows && pos.c < p.frame.cols;
+}
+
+/**
+ * Darf dieses Wort so ins Rätsel? Wird für die Vorschau beim Ziehen und
+ * beim Ändern der Wortlänge verwendet. Mit `cand.id` wird das bestehende
+ * Wort selbst ignoriert (Längenänderung).
+ */
+export function checkPlacement(p: Puzzle, cand: WordShape, opts: { extend: boolean }): PlacementResult {
+  const bad: Pos[] = [];
+  let reason: string | undefined;
+  const fail = (msg: string, ...cells: Pos[]) => {
+    reason ??= msg;
+    bad.push(...cells);
+  };
+
+  if (!isValidArrow(cand.start, cand.dir)) {
+    return { ok: false, reason: 'Diese Pfeilrichtung gibt es nicht', badCells: [] };
+  }
+
+  const idx = buildIndex(p, cand.id);
+  const cells = wordCells(cand);
+  const clueK = posKey(cand.clue);
+
+  if (cand.length < 2) fail('Ein Wort braucht mindestens 2 Buchstaben', ...cells);
+
+  if (!opts.extend) {
+    for (const pos of [cand.clue, ...cells]) {
+      if (!inFrame(p, pos)) fail('Außerhalb des Rahmens – „Raster erweitern“ aktivieren', pos);
+    }
+  }
+
+  // Fragekästchen
+  const ci = idx.get(clueK);
+  if (ci) {
+    if (ci.letterWords.length > 0) fail('Ein Fragekästchen kann nicht auf einem Buchstabenfeld liegen', cand.clue);
+    if (ci.clueWords.length >= 2) fail('Dieses Fragekästchen hat schon zwei Fragen', cand.clue);
+    else if (ci.clueWords.length === 1 && ci.clueWords[0].dir === cand.dir) {
+      fail('Ein geteiltes Fragekästchen braucht eine Frage nach rechts und eine nach unten', cand.clue);
+    }
+  }
+
+  // Buchstabenfelder
+  const newCellKeys = new Set<string>();
+  for (const c of cells) {
+    const k = posKey(c);
+    const info = idx.get(k);
+    if (k === clueK || (info && info.clueWords.length > 0)) {
+      fail('Das Wort läuft über ein Fragekästchen', c);
+      continue;
+    }
+    if (info && info.letterWords.some((w) => w.dir === cand.dir)) {
+      fail('Überlappt ein Wort in derselben Richtung', c);
+      continue;
+    }
+    if (!info || info.letterWords.length === 0) newCellKeys.add(k);
+  }
+
+  // Wörter dürfen in ihrer Richtung nicht nahtlos an Buchstaben anschließen
+  const isLetter = (k: string) => newCellKeys.has(k) || (idx.get(k)?.letterWords.length ?? 0) > 0;
+  const st = DIR_STEP[cand.dir];
+  if (cells.length > 0) {
+    const first = cells[0];
+    const last = cells[cells.length - 1];
+    const before = { r: first.r - st.r, c: first.c - st.c };
+    const after = { r: last.r + st.r, c: last.c + st.c };
+    for (const n of [before, after]) {
+      if (isLetter(posKey(n))) fail('Das Wort würde nahtlos an andere Buchstaben anschließen', n);
+    }
+  }
+  for (const w of p.words) {
+    if (w.id === cand.id) continue;
+    const wc = wordCells(w);
+    const s = DIR_STEP[w.dir];
+    const b = { r: wc[0].r - s.r, c: wc[0].c - s.c };
+    const a = { r: wc[wc.length - 1].r + s.r, c: wc[wc.length - 1].c + s.c };
+    for (const n of [b, a]) {
+      if (newCellKeys.has(posKey(n))) fail('Ein bestehendes Wort würde dadurch verlängert', n);
+    }
+  }
+
+  return { ok: bad.length === 0 && !reason, reason, badCells: bad };
+}
+
+/** Entfernt Buchstaben, die zu keinem Wort mehr gehören. */
+export function pruneLetters(p: Puzzle): void {
+  const covered = new Set<string>();
+  for (const w of p.words) for (const c of wordCells(w)) covered.add(posKey(c));
+  for (const k of Object.keys(p.letters)) {
+    if (!covered.has(k) || !p.letters[k]) delete p.letters[k];
+  }
+}
+
+export function removeWord(p: Puzzle, id: string): void {
+  p.words = p.words.filter((w) => w.id !== id);
+  pruneLetters(p);
+}
+
+export function setLetter(p: Puzzle, pos: Pos, ch: string): void {
+  const k = posKey(pos);
+  if (ch) p.letters[k] = ch;
+  else delete p.letters[k];
+}
+
+/** Lesereihenfolge: Fragekästchen von oben links nach unten rechts, oben (rechts) vor unten. */
+export function sortedWords(p: Puzzle): Word[] {
+  return [...p.words].sort(
+    (a, b) => a.clue.r - b.clue.r || a.clue.c - b.clue.c || (a.dir === 'across' ? -1 : 1) - (b.dir === 'across' ? -1 : 1),
+  );
+}
+
+/** Wörter eines Fragekästchens in Anzeige-Reihenfolge (oben: nach rechts, unten: nach unten). */
+export function wordsAtClue(p: Puzzle, pos: Pos): Word[] {
+  return p.words
+    .filter((w) => w.clue.r === pos.r && w.clue.c === pos.c)
+    .sort((a, b) => (a.dir === 'across' ? -1 : 1) - (b.dir === 'across' ? -1 : 1));
+}
+
+/**
+ * Tastatureingabe → Rätselbuchstaben.
+ * Ä→AE, Ö→OE, Ü→UE, ß→SS; alles andere außer A–Z wird ignoriert.
+ */
+export function normalizeInput(s: string): string {
+  return s
+    .toUpperCase()
+    .replace(/Ä/g, 'AE')
+    .replace(/Ö/g, 'OE')
+    .replace(/Ü/g, 'UE')
+    .replace(/ß|ẞ/g, 'SS')
+    .replace(/[^A-Z]/g, '');
+}
+
+export interface Bounds {
+  minR: number;
+  maxR: number;
+  minC: number;
+  maxC: number;
+}
+
+/** Umfasst Rahmen und alle Felder. */
+export function contentBounds(p: Puzzle): Bounds {
+  const b: Bounds = { minR: 0, minC: 0, maxR: p.frame.rows - 1, maxC: p.frame.cols - 1 };
+  for (const w of p.words) {
+    for (const c of [w.clue, ...wordCells(w)]) {
+      b.minR = Math.min(b.minR, c.r);
+      b.maxR = Math.max(b.maxR, c.r);
+      b.minC = Math.min(b.minC, c.c);
+      b.maxC = Math.max(b.maxC, c.c);
+    }
+  }
+  return b;
+}
+
+/** Grobe Prüfung beim Laden einer Datei. */
+export function isPuzzle(x: unknown): x is Puzzle {
+  const p = x as Puzzle;
+  return (
+    !!p &&
+    p.version === 1 &&
+    typeof p.frame?.rows === 'number' &&
+    typeof p.frame?.cols === 'number' &&
+    Array.isArray(p.words) &&
+    typeof p.letters === 'object' &&
+    p.words.every((w) => typeof w.id === 'string' && isValidArrow(w.start, w.dir) && typeof w.length === 'number')
+  );
+}
