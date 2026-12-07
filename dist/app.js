@@ -111,9 +111,12 @@
   function checkPlacement(p, cand, opts = {}) {
     const bad = [];
     let reason;
+    let otherFail = false;
+    const extendIds = [];
     const fail = (msg, ...cells2) => {
       reason ?? (reason = msg);
       bad.push(...cells2);
+      otherFail = true;
     };
     if (!isValidArrow(cand.start, cand.dir)) {
       return { ok: false, reason: "Diese Pfeilrichtung gibt es nicht", badCells: [] };
@@ -166,11 +169,44 @@
       const s = DIR_STEP[w.dir];
       const b = { r: wc[0].r - s.r, c: wc[0].c - s.c };
       const a = { r: wc[wc.length - 1].r + s.r, c: wc[wc.length - 1].c + s.c };
-      for (const n of [b, a]) {
-        if (newCellKeys.has(posKey(n))) fail("Ein bestehendes Wort w\xFCrde dadurch verl\xE4ngert", n);
+      if (newCellKeys.has(posKey(b))) fail("Ein bestehendes Wort w\xFCrde dadurch verl\xE4ngert", b);
+      if (newCellKeys.has(posKey(a))) {
+        reason ?? (reason = `\u201E${wordLetters(p, w).map((l) => l || "\xB7").join("")}\u201C w\xFCrde dadurch verl\xE4ngert`);
+        bad.push(a);
+        extendIds.push(w.id);
       }
     }
-    return { ok: bad.length === 0 && !reason, reason, badCells: bad };
+    return { ok: bad.length === 0 && !reason, reason, badCells: bad, extendIds, otherFail };
+  }
+  function placeWithMerge(p, cand, opts = {}) {
+    let q = p;
+    const extended = [];
+    const candKeys = new Set(wordCells(cand).map(posKey));
+    for (let round = 0; round < 6; round++) {
+      const r = checkPlacement(q, cand, opts);
+      if (r.ok) return { ok: true, badCells: [], puzzle: q, extended };
+      if (r.otherFail || !r.extendIds?.length) return { ok: false, reason: r.reason, badCells: r.badCells, puzzle: p, extended: [] };
+      if (q === p) q = structuredClone(p);
+      const idx = buildIndex(q);
+      const isLetter = (k) => candKeys.has(k) || (idx.get(k)?.letterWords.length ?? 0) > 0;
+      for (const id of r.extendIds) {
+        const w = q.words.find((x) => x.id === id);
+        const st = DIR_STEP[w.dir];
+        const last = wordCells(w)[w.length - 1];
+        let add = 0;
+        while (isLetter(key(last.r + st.r * (add + 1), last.c + st.c * (add + 1)))) add++;
+        const ext = { ...w, length: w.length + add };
+        const chk = checkPlacement(q, ext, opts);
+        if (!chk.ok) {
+          return { ok: false, reason: chk.reason ?? r.reason, badCells: r.badCells, puzzle: p, extended: [] };
+        }
+        const prev = extended.find((e) => e.id === id);
+        if (prev) prev.to = ext.length;
+        else extended.push({ id, from: w.length, to: ext.length });
+        w.length = ext.length;
+      }
+    }
+    return { ok: false, reason: "Nicht m\xF6glich", badCells: [], puzzle: p, extended: [] };
   }
   function pruneLetters(p) {
     const covered = /* @__PURE__ */ new Set();
@@ -845,6 +881,11 @@
         `<rect x="${cell.c * CELL + 1.5}" y="${cell.r * CELL + 1.5}" width="${CELL - 3}" height="${CELL - 3}" fill="${COLOR.warnSoft}" stroke="${COLOR.warn}" stroke-width="2" rx="2"/>`
       );
     }
+    for (const cell of pv.extraCells ?? []) {
+      out.push(
+        `<rect x="${cell.c * CELL + 4}" y="${cell.r * CELL + 4}" width="${CELL - 8}" height="${CELL - 8}" fill="none" stroke="${COLOR.accent}" stroke-width="2" stroke-dasharray="3 3" rx="3"/>`
+      );
+    }
     out.push(renderArrow({ ...pv.shape, id: "", text: "" }, false));
     const cells = wordCells(pv.shape);
     const last = cells[cells.length - 1];
@@ -1198,6 +1239,7 @@
       this.clueOriginal = "";
       this.clueRecorded = false;
       this.statusTimer = 0;
+      this.flashUntil = 0;
       this.saveTimer = 0;
       this.lastClick = null;
       this.proposals = [];
@@ -1279,7 +1321,12 @@
       }
       let preview = null;
       if (this.drag?.kind === "create" && this.drag.shape && this.drag.result) {
-        preview = { shape: this.drag.shape, ok: this.drag.result.ok, badCells: this.drag.result.badCells };
+        const extra = [];
+        for (const x of this.drag.merge?.ok ? this.drag.merge.extended : []) {
+          const w = findWord(this.p, x.id);
+          if (w) extra.push(...wordCells({ ...w, length: x.to }).slice(x.from));
+        }
+        preview = { shape: this.drag.shape, ok: this.drag.result.ok, badCells: this.drag.result.badCells, extraCells: extra };
       }
       if (this.drag?.kind === "length" && this.drag.shape && this.drag.result) {
         preview = { shape: this.drag.shape, ok: this.drag.result.ok, badCells: this.drag.result.badCells };
@@ -1474,10 +1521,13 @@
     flash(msg, ms = 2500) {
       this.el.status.textContent = msg;
       this.el.status.classList.add("flash");
+      this.flashUntil = performance.now() + ms;
       clearTimeout(this.statusTimer);
-      this.statusTimer = window.setTimeout(() => this.showHint(), ms);
+      this.statusTimer = window.setTimeout(() => this.showHint(HINT, true), ms);
     }
-    showHint(text = HINT) {
+    /** Hinweise überschreiben eine gerade angezeigte Meldung nicht. */
+    showHint(text = HINT, force = false) {
+      if (!force && performance.now() < this.flashUntil) return;
       this.el.status.textContent = text;
       this.el.status.classList.remove("flash");
     }
@@ -1789,7 +1839,13 @@
           d.firstStep = Math.abs(dc) >= Math.abs(dr) ? dc > 0 ? "right" : "left" : dr > 0 ? "below" : "above";
         }
         d.shape = d.run ? extendRunShape(d.run, cell) : gestureToShape(d, dr, dc);
-        d.result = d.shape ? checkPlacement(this.p, d.shape, { frameUnlocked: this.frameUnlocked }) : { ok: false, reason: "Vom + aus nach hinten (gerade) oder eine Spalte/Zeile daneben ziehen", badCells: [] };
+        if (d.shape) {
+          d.merge = placeWithMerge(this.p, d.shape, { frameUnlocked: this.frameUnlocked });
+          d.result = { ok: d.merge.ok, reason: d.merge.reason, badCells: d.merge.badCells };
+        } else {
+          d.merge = void 0;
+          d.result = { ok: false, reason: "Vom + aus nach hinten (gerade) oder eine Spalte/Zeile daneben ziehen", badCells: [] };
+        }
       }
       const newKey = d.shape ? `${d.shape.start}${d.shape.dir}${d.shape.length}` : d.result ? `x${dr},${dc}` : "";
       if (newKey !== prevKey) {
@@ -1892,14 +1948,16 @@
         }
         return;
       }
-      if (d.result?.ok) this.createWord(d.shape);
+      if (d.result?.ok) this.createWord(d.shape, d.merge);
       else {
         this.flash(d.result?.reason ?? "Nicht m\xF6glich");
         this.render();
       }
     }
     showDragStatus(r) {
-      if (r.ok) this.showHint("Loslassen, um das Wort anzulegen");
+      const m = this.drag?.kind === "create" ? this.drag.merge : void 0;
+      if (r.ok && m?.extended.length) this.showHint("Loslassen: Wort anlegen \u2013 das angrenzende Wort w\xE4chst mit (gestrichelt)");
+      else if (r.ok) this.showHint("Loslassen, um das Wort anzulegen");
       else {
         this.el.status.textContent = r.reason ?? "Nicht m\xF6glich";
         this.el.status.classList.add("flash");
@@ -1958,8 +2016,16 @@
     // =====================================================================
     // Wörter anlegen, auswählen, löschen
     // =====================================================================
-    createWord(shape) {
+    createWord(shape, merge) {
       this.history.record(this.p);
+      if (merge?.extended.length) {
+        this.p = merge.puzzle;
+        const names = merge.extended.map((x) => {
+          const w2 = findWord(this.p, x.id);
+          return `\u201E${wordLetters(this.p, w2).map((l) => l || "\xB7").join("")}\u201C`;
+        });
+        this.flash(`${names.join(", ")} wurde mitverl\xE4ngert \u2013 Frage pr\xFCfen`, 6e3);
+      }
       const w = { id: uid(), clue: shape.clue, start: shape.start, dir: shape.dir, length: shape.length, text: "" };
       this.p.words.push(w);
       this.normalizeRect();

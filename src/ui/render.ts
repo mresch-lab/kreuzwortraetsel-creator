@@ -45,6 +45,8 @@ export interface Preview {
   shape: WordShape;
   ok: boolean;
   badCells: Pos[];
+  /** Felder, um die ein Nachbarwort mitwächst */
+  extraCells?: Pos[];
 }
 
 export interface FrameBox {
@@ -407,6 +409,11 @@ function renderPreview(pv: Preview): string {
     if (wordCells(pv.shape).some((w) => w.r === cell.r && w.c === cell.c) || (cell.r === c.r && cell.c === c.c)) continue;
     out.push(
       `<rect x="${cell.c * CELL + 1.5}" y="${cell.r * CELL + 1.5}" width="${CELL - 3}" height="${CELL - 3}" fill="${COLOR.warnSoft}" stroke="${COLOR.warn}" stroke-width="2" rx="2"/>`,
+    );
+  }
+  for (const cell of pv.extraCells ?? []) {
+    out.push(
+      `<rect x="${cell.c * CELL + 4}" y="${cell.r * CELL + 4}" width="${CELL - 8}" height="${CELL - 8}" fill="none" stroke="${COLOR.accent}" stroke-width="2" stroke-dasharray="3 3" rx="3"/>`,
     );
   }
   out.push(renderArrow({ ...pv.shape, id: '', text: '' }, false));

@@ -151,6 +151,10 @@ export interface PlacementResult {
   ok: boolean;
   reason?: string;
   badCells: Pos[];
+  /** Wörter, die nur deshalb im Weg sind, weil sie am Ende verlängert würden (automatisch lösbar) */
+  extendIds?: string[];
+  /** es gibt auch andere Probleme als „würde verlängert“ */
+  otherFail?: boolean;
 }
 
 export const FRAME_FIXED_MSG = 'Der Rahmen ist links und oben fix – nach rechts und unten wächst er mit';
@@ -198,9 +202,12 @@ export function translate(p: Puzzle, dr: number, dc: number): void {
 export function checkPlacement(p: Puzzle, cand: WordShape, opts: { frameUnlocked?: boolean } = {}): PlacementResult {
   const bad: Pos[] = [];
   let reason: string | undefined;
+  let otherFail = false;
+  const extendIds: string[] = [];
   const fail = (msg: string, ...cells: Pos[]) => {
     reason ??= msg;
     bad.push(...cells);
+    otherFail = true;
   };
 
   if (!isValidArrow(cand.start, cand.dir)) {
@@ -263,12 +270,61 @@ export function checkPlacement(p: Puzzle, cand: WordShape, opts: { frameUnlocked
     const s = DIR_STEP[w.dir];
     const b = { r: wc[0].r - s.r, c: wc[0].c - s.c };
     const a = { r: wc[wc.length - 1].r + s.r, c: wc[wc.length - 1].c + s.c };
-    for (const n of [b, a]) {
-      if (newCellKeys.has(posKey(n))) fail('Ein bestehendes Wort würde dadurch verlängert', n);
+    if (newCellKeys.has(posKey(b))) fail('Ein bestehendes Wort würde dadurch verlängert', b);
+    if (newCellKeys.has(posKey(a))) {
+      // am Ende verlängert: lösbar, indem das Wort mitwächst (siehe placeWithMerge)
+      reason ??= `„${wordLetters(p, w).map((l) => l || '·').join('')}“ würde dadurch verlängert`;
+      bad.push(a);
+      extendIds.push(w.id);
     }
   }
 
-  return { ok: bad.length === 0 && !reason, reason, badCells: bad };
+  return { ok: bad.length === 0 && !reason, reason, badCells: bad, extendIds, otherFail };
+}
+
+export interface MergeResult {
+  ok: boolean;
+  reason?: string;
+  badCells: Pos[];
+  /** Rätsel mit verlängerten Nachbarwörtern (das neue Wort ist noch nicht drin) */
+  puzzle: Puzzle;
+  /** verlängerte Wörter: id, alte und neue Länge */
+  extended: { id: string; from: number; to: number }[];
+}
+
+/**
+ * Wie checkPlacement, aber wenn ein bestehendes Wort nur am Ende nahtlos verlängert
+ * würde, wächst es automatisch mit (z. B. KO → KO·B), sofern das erlaubt ist.
+ */
+export function placeWithMerge(p: Puzzle, cand: WordShape, opts: { frameUnlocked?: boolean } = {}): MergeResult {
+  let q: Puzzle = p;
+  const extended: { id: string; from: number; to: number }[] = [];
+  const candKeys = new Set(wordCells(cand).map(posKey));
+  for (let round = 0; round < 6; round++) {
+    const r = checkPlacement(q, cand, opts);
+    if (r.ok) return { ok: true, badCells: [], puzzle: q, extended };
+    if (r.otherFail || !r.extendIds?.length) return { ok: false, reason: r.reason, badCells: r.badCells, puzzle: p, extended: [] };
+    if (q === p) q = structuredClone(p);
+    const idx = buildIndex(q);
+    const isLetter = (k: string) => candKeys.has(k) || (idx.get(k)?.letterWords.length ?? 0) > 0;
+    for (const id of r.extendIds) {
+      const w = q.words.find((x) => x.id === id)!;
+      const st = DIR_STEP[w.dir];
+      const last = wordCells(w)[w.length - 1];
+      let add = 0;
+      while (isLetter(key(last.r + st.r * (add + 1), last.c + st.c * (add + 1)))) add++;
+      const ext = { ...w, length: w.length + add };
+      const chk = checkPlacement(q, ext, opts);
+      if (!chk.ok) {
+        return { ok: false, reason: chk.reason ?? r.reason, badCells: r.badCells, puzzle: p, extended: [] };
+      }
+      const prev = extended.find((e) => e.id === id);
+      if (prev) prev.to = ext.length;
+      else extended.push({ id, from: w.length, to: ext.length });
+      w.length = ext.length;
+    }
+  }
+  return { ok: false, reason: 'Nicht möglich', badCells: [], puzzle: p, extended: [] };
 }
 
 /** Entfernt Buchstaben, die zu keinem Wort mehr gehören. */

@@ -54,6 +54,8 @@ Zellenmitte, dort die Spitze in Laufrichtung; Außenkante der Spitze bündig mit
 - Start auf Buchstabenfeld → verboten.
 - Über bestehende Buchstaben ziehen ist erlaubt (Kreuzung); diese Buchstaben sind dann fix.
 - Wörter dürfen nicht nahtlos an andere Buchstaben in derselben Zeile/Spalte anschließen.
+  Ausnahme: Würde ein bestehendes Wort dadurch **am Ende** verlängert (z. B. KO + neues Feld + B),
+  wächst es automatisch mit (KO → KO·B); die Vorschau zeigt das gestrichelt, danach Hinweis „Frage prüfen“.
 
 ### Eingabe-Workflow
 

@@ -18,6 +18,8 @@ import {
   wordCells,
   wordsAtClue,
   growFrame,
+  placeWithMerge,
+  type MergeResult,
   wordBounds,
   wordLetters,
   isComplete,
@@ -73,6 +75,8 @@ type Drag =
       result: PlacementResult | null;
       /** Start auf einem „+“: Reihe nach hinten verlängern */
       run?: Run;
+      /** Nachbarwörter, die beim Ablegen mitwachsen */
+      merge?: MergeResult;
     }
   | {
       kind: 'move';
@@ -137,6 +141,7 @@ export class Editor implements PanelHost {
   private clueOriginal = '';
   private clueRecorded = false;
   private statusTimer = 0;
+  private flashUntil = 0;
   private saveTimer = 0;
   private panel: Panel;
   private lastClick: { id: string; t: number } | null = null;
@@ -188,7 +193,12 @@ export class Editor implements PanelHost {
     }
     let preview: Preview | null = null;
     if (this.drag?.kind === 'create' && this.drag.shape && this.drag.result) {
-      preview = { shape: this.drag.shape, ok: this.drag.result.ok, badCells: this.drag.result.badCells };
+      const extra: Pos[] = [];
+      for (const x of this.drag.merge?.ok ? this.drag.merge.extended : []) {
+        const w = findWord(this.p, x.id);
+        if (w) extra.push(...wordCells({ ...w, length: x.to }).slice(x.from));
+      }
+      preview = { shape: this.drag.shape, ok: this.drag.result.ok, badCells: this.drag.result.badCells, extraCells: extra };
     }
     if (this.drag?.kind === 'length' && this.drag.shape && this.drag.result) {
       preview = { shape: this.drag.shape, ok: this.drag.result.ok, badCells: this.drag.result.badCells };
@@ -406,11 +416,14 @@ export class Editor implements PanelHost {
   private flash(msg: string, ms = 2500): void {
     this.el.status.textContent = msg;
     this.el.status.classList.add('flash');
+    this.flashUntil = performance.now() + ms;
     clearTimeout(this.statusTimer);
-    this.statusTimer = window.setTimeout(() => this.showHint(), ms);
+    this.statusTimer = window.setTimeout(() => this.showHint(HINT, true), ms);
   }
 
-  private showHint(text = HINT): void {
+  /** Hinweise überschreiben eine gerade angezeigte Meldung nicht. */
+  private showHint(text = HINT, force = false): void {
+    if (!force && performance.now() < this.flashUntil) return;
     this.el.status.textContent = text;
     this.el.status.classList.remove('flash');
   }
@@ -757,9 +770,13 @@ export class Editor implements PanelHost {
         d.firstStep = Math.abs(dc) >= Math.abs(dr) ? (dc > 0 ? 'right' : 'left') : dr > 0 ? 'below' : 'above';
       }
       d.shape = d.run ? extendRunShape(d.run, cell) : gestureToShape(d, dr, dc);
-      d.result = d.shape
-        ? checkPlacement(this.p, d.shape, { frameUnlocked: this.frameUnlocked })
-        : { ok: false, reason: 'Vom + aus nach hinten (gerade) oder eine Spalte/Zeile daneben ziehen', badCells: [] };
+      if (d.shape) {
+        d.merge = placeWithMerge(this.p, d.shape, { frameUnlocked: this.frameUnlocked });
+        d.result = { ok: d.merge.ok, reason: d.merge.reason, badCells: d.merge.badCells };
+      } else {
+        d.merge = undefined;
+        d.result = { ok: false, reason: 'Vom + aus nach hinten (gerade) oder eine Spalte/Zeile daneben ziehen', badCells: [] };
+      }
     }
     const newKey = d.shape ? `${d.shape.start}${d.shape.dir}${d.shape.length}` : d.result ? `x${dr},${dc}` : '';
     if (newKey !== prevKey) {
@@ -870,7 +887,7 @@ export class Editor implements PanelHost {
       }
       return;
     }
-    if (d.result?.ok) this.createWord(d.shape);
+    if (d.result?.ok) this.createWord(d.shape, d.merge);
     else {
       this.flash(d.result?.reason ?? 'Nicht möglich');
       this.render();
@@ -878,7 +895,9 @@ export class Editor implements PanelHost {
   }
 
   private showDragStatus(r: PlacementResult): void {
-    if (r.ok) this.showHint('Loslassen, um das Wort anzulegen');
+    const m = this.drag?.kind === 'create' ? this.drag.merge : undefined;
+    if (r.ok && m?.extended.length) this.showHint('Loslassen: Wort anlegen – das angrenzende Wort wächst mit (gestrichelt)');
+    else if (r.ok) this.showHint('Loslassen, um das Wort anzulegen');
     else {
       this.el.status.textContent = r.reason ?? 'Nicht möglich';
       this.el.status.classList.add('flash');
@@ -941,8 +960,17 @@ export class Editor implements PanelHost {
   // Wörter anlegen, auswählen, löschen
   // =====================================================================
 
-  private createWord(shape: WordShape): void {
+  private createWord(shape: WordShape, merge?: MergeResult): void {
     this.history.record(this.p);
+    if (merge?.extended.length) {
+      // Nachbarwörter wachsen mit (z. B. KO → KO·B)
+      this.p = merge.puzzle;
+      const names = merge.extended.map((x) => {
+        const w = findWord(this.p, x.id)!;
+        return `„${wordLetters(this.p, w).map((l) => l || '·').join('')}“`;
+      });
+      this.flash(`${names.join(', ')} wurde mitverlängert – Frage prüfen`, 6000);
+    }
     const w: Word = { id: uid(), clue: shape.clue, start: shape.start, dir: shape.dir, length: shape.length, text: '' };
     this.p.words.push(w);
     this.normalizeRect();
