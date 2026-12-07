@@ -80,6 +80,9 @@
     return out;
   }
   var FRAME_FIXED_MSG = "Der Rahmen ist links und oben fix \u2013 nach rechts und unten w\xE4chst er mit";
+  function inFrame(p, pos) {
+    return pos.r >= 0 && pos.c >= 0 && pos.r < p.frame.rows && pos.c < p.frame.cols;
+  }
   function minFrame(p) {
     let rows = 1;
     let cols = 1;
@@ -326,6 +329,95 @@
     }
     return { total: p.frame.rows * p.frame.cols, filled, letters, checked, holes };
   }
+  function isClosed(p, run) {
+    const idx = buildIndex(p);
+    const [dr, dc] = run.dir === "across" ? [0, 1] : [1, 0];
+    const first = run.cells[0];
+    const last = run.cells[run.cells.length - 1];
+    const free = (pos) => {
+      if (p.mode === "rect" && !inFrame(p, pos)) return false;
+      const info = idx.get(posKey(pos));
+      return !info || info.clueWords.length === 0 && info.letterWords.length === 0;
+    };
+    return !free({ r: first.r - dr, c: first.c - dc }) && !free({ r: last.r + dr, c: last.c + dc });
+  }
+  function extendRunShape(run, t) {
+    const first = run.cells[0];
+    const last = run.cells[run.cells.length - 1];
+    if (run.dir === "down") {
+      if (t.c === first.c && t.r < first.r) return { clue: t, start: "below", dir: "down", length: last.r - t.r };
+      if (t.c === first.c - 1 && t.r <= first.r) return { clue: t, start: "right", dir: "down", length: last.r - t.r + 1 };
+      if (t.c === first.c + 1 && t.r <= first.r) return { clue: t, start: "left", dir: "down", length: last.r - t.r + 1 };
+    } else {
+      if (t.r === first.r && t.c < first.c) return { clue: t, start: "right", dir: "across", length: last.c - t.c };
+      if (t.r === first.r - 1 && t.c <= first.c) return { clue: t, start: "below", dir: "across", length: last.c - t.c + 1 };
+      if (t.r === first.r + 1 && t.c <= first.c) return { clue: t, start: "above", dir: "across", length: last.c - t.c + 1 };
+    }
+    return null;
+  }
+
+  // src/core/group.ts
+  function collectLetters(p, words) {
+    const out = {};
+    for (const w of words) for (const c of wordCells(w)) {
+      const l = p.letters[posKey(c)];
+      if (l) out[posKey(c)] = l;
+    }
+    return out;
+  }
+  function without(p, ids) {
+    const q = structuredClone(p);
+    q.words = q.words.filter((w) => !ids.has(w.id));
+    pruneLetters(q);
+    return q;
+  }
+  function placeGroup(base, words, letters, dr, dc, opts = {}) {
+    const q = structuredClone(base);
+    const bad = [];
+    const conflicts = [];
+    let reason;
+    for (const w of words) {
+      const moved = { ...w, clue: { r: w.clue.r + dr, c: w.clue.c + dc } };
+      const r = checkPlacement(q, moved, opts);
+      if (!r.ok) {
+        reason ?? (reason = r.reason);
+        bad.push(...r.badCells);
+      }
+      q.words.push(moved);
+    }
+    for (const [k, l] of Object.entries(letters)) {
+      const [r, c] = k.split(",").map(Number);
+      const nk = key(r + dr, c + dc);
+      const ex = q.letters[nk];
+      if (ex && ex !== l) conflicts.push({ pos: { r: r + dr, c: c + dc }, existing: ex, incoming: l });
+      else q.letters[nk] = l;
+    }
+    if (conflicts.length) reason ?? (reason = "Andere Buchstaben im Weg (bernsteinfarben markiert)");
+    return { ok: !bad.length && !conflicts.length, reason, puzzle: q, bad, conflicts, ids: words.map((w) => w.id) };
+  }
+  function makeClip(p, words) {
+    if (!words.length) return null;
+    let minR = Infinity;
+    let minC = Infinity;
+    for (const w of words) for (const c of [w.clue, ...wordCells(w)]) {
+      minR = Math.min(minR, c.r);
+      minC = Math.min(minC, c.c);
+    }
+    const letters = {};
+    for (const [k, l] of Object.entries(collectLetters(p, words))) {
+      const [r, c] = k.split(",").map(Number);
+      letters[key(r - minR, c - minC)] = l;
+    }
+    return {
+      kind: "kwr-clip",
+      words: words.map((w) => ({ ...w, clue: { r: w.clue.r - minR, c: w.clue.c - minC } })),
+      letters
+    };
+  }
+  function isClip(x) {
+    const c = x;
+    return !!c && c.kind === "kwr-clip" && Array.isArray(c.words) && typeof c.letters === "object";
+  }
 
   // src/core/textfit.ts
   var DEFAULT_FIT = { maxSize: 9, minSize: 5.5, step: 0.25, lineHeight: 1.08 };
@@ -526,8 +618,9 @@
       const [r, c] = k.split(",").map(Number);
       out.push(rect(r, c, `fill="${COLOR.fixed}"`));
     }
-    if (sel) {
-      for (const c of wordCells(sel)) out.push(rect(c.r, c.c, `fill="${COLOR.accentSoft}"`));
+    for (const w of p.words) {
+      if (!inp.selIds.has(w.id)) continue;
+      for (const c of wordCells(w)) out.push(rect(c.r, c.c, `fill="${COLOR.accentSoft}"`));
     }
     if (inp.cursor) out.push(rect(inp.cursor.r, inp.cursor.c, `fill="${COLOR.accentCursor}"`));
     for (const [k, info] of idx) {
@@ -555,6 +648,20 @@
     }
     out.push(renderFrame(p, inp));
     for (const pr of inp.proposals) out.push(renderProposal(pr));
+    for (const b2 of inp.moveBad) {
+      out.push(`<rect x="${b2.c * CELL + 1.5}" y="${b2.r * CELL + 1.5}" width="${CELL - 3}" height="${CELL - 3}" fill="${COLOR.warnSoft}" stroke="${COLOR.warn}" stroke-width="2.5" rx="2"/>`);
+    }
+    for (const k of inp.conflicts) {
+      const x = k.pos.c * CELL;
+      const y = k.pos.r * CELL;
+      out.push(
+        `<rect x="${x + 1.5}" y="${y + 1.5}" width="${CELL - 3}" height="${CELL - 3}" fill="#fff8e6" stroke="${COLOR.warn}" stroke-width="2.5" rx="2"/><text x="${x + CELL / 2}" y="${y + CELL / 2 + 1}" font-family="${esc(LETTER_FONT)}" font-size="13" font-weight="700" text-anchor="middle" dominant-baseline="central" fill="${COLOR.warn}">${esc(k.existing)}/${esc(k.incoming)}</text>`
+      );
+    }
+    if (inp.marquee) {
+      const m = inp.marquee;
+      out.push(`<rect x="${m.x}" y="${m.y}" width="${m.w}" height="${m.h}" fill="rgba(47,107,255,0.07)" stroke="${COLOR.accent}" stroke-width="1.5" stroke-dasharray="6 4" pointer-events="none"/>`);
+    }
     if (inp.preview) out.push(renderPreview(inp.preview));
     if (inp.showHandle && sel) {
       const h = handlePos(sel);
@@ -668,7 +775,7 @@
       parts.push(
         `<text class="clue" font-family="${esc(CLUE_FONT)}" font-weight="${CLUE_WEIGHT}" font-stretch="condensed" font-size="${fit.size}" fill="${COLOR.clueText}" text-anchor="middle">${tspans}</text>`
       );
-      if (w.id === inp.selWordId) {
+      if (inp.selIds.has(w.id)) {
         const hy = split ? y0 + box.y - 0.5 : y0 + 1.5;
         const hh = split ? CELL / 2 - 2 : CELL - 3;
         parts.push(
@@ -918,6 +1025,7 @@
   var ZOOM_MIN = 0.25;
   var ZOOM_MAX = 5;
   var LETTER_HINT = "Buchstaben tippen \xB7 Leertaste/Tab: Feld \xFCberspringen \xB7 Shift+Tab: zur\xFCck \xB7 Enter: fertig \xB7 Esc: Wort verwerfen";
+  var SELECT_HINT = "Am markierten Fragek\xE4stchen ziehen oder Pfeiltasten: verschieben \xB7 Entf: l\xF6schen \xB7 Strg + C / X / V \xB7 Esc: Auswahl aufheben";
   var HINT = "Ziehen: Wort anlegen \xB7 Klick auf Fragek\xE4stchen: ausw\xE4hlen \xB7 Doppelklick: Frage bearbeiten \xB7 Leertaste + Ziehen: verschieben \xB7 Strg + Mausrad: zoomen";
   var Editor = class {
     constructor(el) {
@@ -925,6 +1033,11 @@
       this.history = new History();
       this.view = { s: 1, tx: 0, ty: 0 };
       this.selWordId = null;
+      /** alle markierten Wörter (enthält selWordId) */
+      this.selIds = /* @__PURE__ */ new Set();
+      this.clip = null;
+      this.lastCell = null;
+      this.pasteTimer = 0;
       this.cursor = null;
       this.entry = null;
       this.drag = null;
@@ -957,7 +1070,7 @@
         const w = findWord(this.p, id);
         if (!w) return;
         if (this.entry || this.clueOpen) this.finishEntry();
-        this.selWordId = id;
+        this.setSingle(id);
         this.cursor = wordCells(w)[0];
         this.ensureVisible(w);
         this.render();
@@ -966,7 +1079,7 @@
       this.beginClueEdit = (id) => {
         this.history.record(this.p);
         if (this.selWordId !== id) {
-          this.selWordId = id;
+          this.setSingle(id);
           this.cursor = null;
         }
       };
@@ -992,7 +1105,9 @@
     // =====================================================================
     render() {
       const sel = findWord(this.p, this.selWordId);
-      if (!sel) this.selWordId = null;
+      if (!sel) this.setSingle(null);
+      for (const id of [...this.selIds]) if (!findWord(this.p, id)) this.selIds.delete(id);
+      if (this.selWordId) this.selIds.add(this.selWordId);
       const fixedKeys = /* @__PURE__ */ new Set();
       if (this.entry?.isNew && this.entry.phase === "letters" && sel) {
         const cells = wordCells(sel);
@@ -1022,14 +1137,21 @@
         }
       }
       const reason = this.drag && (this.drag.kind === "create" || this.drag.kind === "length") ? this.drag.result?.reason : void 0;
+      const mv = this.drag?.kind === "move" && this.drag.result ? this.drag : null;
+      const mq = this.drag?.kind === "marquee" ? this.drag : null;
+      const shownIds = mv ? new Set(mv.words.map((w) => w.id)) : mq ? mq.ids : this.selIds;
       this.el.world.innerHTML = renderWorld({
-        p: this.p,
+        p: mv ? mv.result.puzzle : this.p,
         selWordId: this.selWordId,
+        selIds: shownIds,
+        moveBad: mv ? mv.result.bad : [],
+        conflicts: mv ? mv.result.conflicts : [],
+        marquee: mq ? { x: Math.min(mq.a.x, mq.b.x), y: Math.min(mq.a.y, mq.b.y), w: Math.abs(mq.a.x - mq.b.x), h: Math.abs(mq.a.y - mq.b.y) } : null,
         cursor: this.cursor,
         fixedKeys,
         preview,
         validate: this.settings.validate,
-        showHandle: !!sel && !this.drag && !this.entry,
+        showHandle: !!sel && this.selIds.size <= 1 && !this.drag && !this.entry,
         holes: stats?.holes ?? null,
         proposals: this.proposals,
         framePreview,
@@ -1068,7 +1190,7 @@
       this.el.helpersMenu.classList.toggle("free-mode", this.p.mode === "free");
       q("undo").disabled = !this.history.canUndo;
       q("redo").disabled = !this.history.canRedo;
-      q("delete").disabled = !this.selWordId;
+      q("delete").disabled = this.selIds.size === 0;
       const n = this.p.words.length;
       const open = this.settings.validate ? this.p.words.filter((w) => wordIssues(this.p, w).length).length : 0;
       this.el.stats.textContent = `${n} ${n === 1 ? "Wort" : "W\xF6rter"}${this.settings.validate && open ? ` \xB7 ${open} mit Hinweisen` : ""} \xB7 Rahmen ${this.p.frame.cols} \xD7 ${this.p.frame.rows}`;
@@ -1154,6 +1276,38 @@
       svg.addEventListener("contextmenu", (e) => e.preventDefault());
       window.addEventListener("resize", () => this.render());
       document.addEventListener("keydown", (e) => this.onKeyDown(e));
+      const inField = (t) => t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement;
+      document.addEventListener("copy", (e) => {
+        if (inField(e.target) || !this.selIds.size) return;
+        const clip = this.copySelection();
+        if (clip) {
+          e.clipboardData?.setData("text/plain", JSON.stringify(clip));
+          e.preventDefault();
+        }
+      });
+      document.addEventListener("cut", (e) => {
+        if (inField(e.target) || !this.selIds.size) return;
+        const clip = this.copySelection();
+        if (clip) {
+          e.clipboardData?.setData("text/plain", JSON.stringify(clip));
+          e.preventDefault();
+          this.deleteSelection("Ausgeschnitten");
+        }
+      });
+      document.addEventListener("paste", (e) => {
+        if (inField(e.target)) return;
+        clearTimeout(this.pasteTimer);
+        try {
+          const data = JSON.parse(e.clipboardData?.getData("text/plain") ?? "");
+          if (isClip(data)) {
+            e.preventDefault();
+            this.pasteClip(data);
+            return;
+          }
+        } catch {
+        }
+        if (this.clip) this.pasteClip(this.clip);
+      });
       document.addEventListener("keyup", (e) => {
         if (e.key === " " && this.spaceDown) {
           this.spaceDown = false;
@@ -1225,6 +1379,14 @@
         }
       }
       const cell = this.toCell(e.clientX, e.clientY);
+      const half = wpt.y - cell.r * CELL < CELL / 2 ? 0 : 1;
+      if (e.shiftKey || e.ctrlKey || e.metaKey) {
+        if (this.entry) this.finishEntry();
+        this.cursor = null;
+        this.drag = { kind: "marquee", a: wpt, b: wpt, start: cell, half, ids: new Set(this.selIds) };
+        svg.setPointerCapture(e.pointerId);
+        return;
+      }
       if (this.entry?.isNew && this.entry.phase === "letters") {
         const w = findWord(this.p, this.entry.wordId);
         if (w && wordCells(w).some((c) => c.r === cell.r && c.c === cell.c)) {
@@ -1239,9 +1401,31 @@
         this.placeCursor(cell);
         return;
       }
-      const half = wpt.y - cell.r * CELL < CELL / 2 ? 0 : 1;
+      if (info && info.clueWords.length) {
+        const ws = wordsAtClue(this.p, cell);
+        const w = ws.length > 1 ? ws[half] : ws[0];
+        if (w && this.selIds.has(w.id)) {
+          const words = this.p.words.filter((x) => this.selIds.has(x.id));
+          this.drag = {
+            kind: "move",
+            start: cell,
+            half,
+            clickedId: w.id,
+            base: without(this.p, this.selIds),
+            words,
+            letters: collectLetters(this.p, words),
+            dr: 0,
+            dc: 0,
+            result: null
+          };
+          svg.setPointerCapture(e.pointerId);
+          return;
+        }
+      }
+      const prop = this.proposals.find((x) => x.option && x.option.clue.r === cell.r && x.option.clue.c === cell.c);
       this.drag = {
         kind: "create",
+        run: prop?.run,
         start: cell,
         onClue: !!info && info.clueWords.length > 0,
         half,
@@ -1254,8 +1438,30 @@
     }
     onPointerMove(e) {
       const d = this.drag;
+      this.lastCell = this.toCell(e.clientX, e.clientY);
       if (!d) {
         this.updateHoverCursor(e);
+        return;
+      }
+      if (d.kind === "marquee") {
+        d.b = this.toWorld(e.clientX, e.clientY);
+        d.ids = this.wordsInRect(d.a, d.b);
+        this.render();
+        return;
+      }
+      if (d.kind === "move") {
+        const cell2 = this.toCell(e.clientX, e.clientY);
+        const dr2 = cell2.r - d.start.r;
+        const dc2 = cell2.c - d.start.c;
+        if (dr2 === d.dr && dc2 === d.dc) return;
+        d.dr = dr2;
+        d.dc = dc2;
+        d.result = dr2 || dc2 ? placeGroup(d.base, d.words, d.letters, dr2, dc2, { frameUnlocked: this.frameUnlocked }) : null;
+        if (d.result && !d.result.ok) {
+          this.el.status.textContent = d.result.reason ?? "Hier nicht m\xF6glich";
+          this.el.status.classList.add("flash");
+        } else this.showHint(d.result ? "Loslassen, um hier abzulegen" : SELECT_HINT);
+        this.render();
         return;
       }
       if (d.kind === "pan") {
@@ -1311,10 +1517,10 @@
         if (!d.firstStep) {
           d.firstStep = Math.abs(dc) >= Math.abs(dr) ? dc > 0 ? "right" : "left" : dr > 0 ? "below" : "above";
         }
-        d.shape = gestureToShape(d, dr, dc);
-        d.result = checkPlacement(this.p, d.shape, { frameUnlocked: this.frameUnlocked });
+        d.shape = d.run ? extendRunShape(d.run, cell) : gestureToShape(d, dr, dc);
+        d.result = d.shape ? checkPlacement(this.p, d.shape, { frameUnlocked: this.frameUnlocked }) : { ok: false, reason: "Vom + aus nach hinten (gerade) oder eine Spalte/Zeile daneben ziehen", badCells: [] };
       }
-      const newKey = d.shape ? `${d.shape.start}${d.shape.dir}${d.shape.length}` : "";
+      const newKey = d.shape ? `${d.shape.start}${d.shape.dir}${d.shape.length}` : d.result ? `x${dr},${dc}` : "";
       if (newKey !== prevKey) {
         if (d.result) this.showDragStatus(d.result);
         else this.showHint();
@@ -1328,6 +1534,48 @@
       if (!d) return;
       if (d.kind === "pan") {
         this.el.canvas.classList.remove("panning");
+        return;
+      }
+      if (d.kind === "marquee") {
+        const moved = Math.hypot(d.a.x - d.b.x, d.a.y - d.b.y) * this.view.s > 4;
+        if (moved) {
+          this.selIds = d.ids;
+          this.selWordId = [...d.ids][0] ?? null;
+        } else {
+          const ws = wordsAtClue(this.p, d.start);
+          const letterWs = buildIndex(this.p).get(posKey(d.start))?.letterWords ?? [];
+          const w = ws.length > 1 ? ws[d.half] : ws[0] ?? letterWs[0];
+          if (w) {
+            if (this.selIds.has(w.id)) this.selIds.delete(w.id);
+            else this.selIds.add(w.id);
+            this.selWordId = this.selIds.has(w.id) ? w.id : [...this.selIds][0] ?? null;
+          }
+        }
+        if (this.selIds.size) this.showHint(SELECT_HINT);
+        this.render();
+        this.panel.reveal(this.selWordId);
+        return;
+      }
+      if (d.kind === "move") {
+        if (!d.result) {
+          const now = performance.now();
+          const isDouble = this.lastClick?.id === d.clickedId && now - this.lastClick.t < 450;
+          this.lastClick = { id: d.clickedId, t: now };
+          this.select(d.clickedId);
+          const w = findWord(this.p, d.clickedId);
+          if (isDouble && w) this.openClueEditor(w);
+          return;
+        }
+        if (d.result.ok) {
+          this.history.record(this.p);
+          this.p = d.result.puzzle;
+          this.normalizeRect();
+          this.showHint(SELECT_HINT);
+          this.changed();
+        } else {
+          this.flash(`${d.result.reason ?? "Hier nicht m\xF6glich"} \u2013 nicht verschoben`);
+          this.render();
+        }
         return;
       }
       if (d.kind === "frame") {
@@ -1367,8 +1615,8 @@
           this.select(w?.id ?? null);
           if (isDouble && w) this.openClueEditor(w);
         } else {
-          const prop = this.proposals.find((x) => x.option && x.option.clue.r === d.start.r && x.option.clue.c === d.start.c);
-          if (prop?.option) this.createWord(prop.option);
+          const prop = d.run && this.proposals.find((x) => x.run === d.run);
+          if (prop && prop.option) this.createWord(prop.option);
           else this.select(null);
         }
         return;
@@ -1419,7 +1667,8 @@
       const info = buildIndex(this.p).get(posKey(this.toCell(e.clientX, e.clientY)));
       const cell = this.toCell(e.clientX, e.clientY);
       const isProp = this.proposals.some((x) => x.option && x.option.clue.r === cell.r && x.option.clue.c === cell.c);
-      cv.dataset.hover = info?.letterWords.length ? "letter" : info?.clueWords.length || isProp ? "clue" : "empty";
+      const onSelClue = !!info?.clueWords.some((w) => this.selIds.has(w.id));
+      cv.dataset.hover = onSelClue ? "move" : info?.letterWords.length ? "letter" : info?.clueWords.length || isProp ? "clue" : "empty";
     }
     onWheel(e) {
       e.preventDefault();
@@ -1443,15 +1692,22 @@
       const w = { id: uid(), clue: shape.clue, start: shape.start, dir: shape.dir, length: shape.length, text: "" };
       this.p.words.push(w);
       this.normalizeRect();
-      this.selWordId = w.id;
+      this.setSingle(w.id);
       this.cursor = null;
       this.entry = { wordId: w.id, isNew: true, phase: "clue", fixed: fixedIndices(this.p, w) };
       this.changed();
       this.openClueEditor(w);
     }
-    select(id) {
+    /** Genau ein Wort (oder keins) markieren. */
+    setSingle(id) {
       this.selWordId = id;
+      this.selIds = new Set(id ? [id] : []);
+    }
+    select(id) {
+      this.setSingle(id);
+      this.selIds = new Set(id ? [id] : []);
       this.cursor = null;
+      if (id) this.showHint(SELECT_HINT);
       this.render();
       this.panel.reveal(id);
     }
@@ -1466,15 +1722,88 @@
       } else {
         w = ws.find((x) => current && x.dir === current.dir) ?? ws.find((x) => x.dir === "across") ?? ws[0];
       }
-      this.selWordId = w.id;
+      this.setSingle(w.id);
+      this.selIds = /* @__PURE__ */ new Set([w.id]);
       this.cursor = cell;
       this.render();
       this.panel.reveal(w.id);
     }
+    /** Wörter, die vollständig im Rechteck (Weltkoordinaten) liegen. */
+    wordsInRect(a, b) {
+      const r0 = Math.floor(Math.min(a.y, b.y) / CELL);
+      const r1 = Math.floor(Math.max(a.y, b.y) / CELL);
+      const c0 = Math.floor(Math.min(a.x, b.x) / CELL);
+      const c1 = Math.floor(Math.max(a.x, b.x) / CELL);
+      const ids = /* @__PURE__ */ new Set();
+      for (const w of this.p.words) {
+        if ([w.clue, ...wordCells(w)].every((c) => c.r >= r0 && c.r <= r1 && c.c >= c0 && c.c <= c1)) ids.add(w.id);
+      }
+      return ids;
+    }
+    deleteSelection(msg = "Gel\xF6scht") {
+      if (!this.selIds.size) return;
+      this.history.record(this.p);
+      const n = this.selIds.size;
+      this.p = without(this.p, this.selIds);
+      this.selIds = /* @__PURE__ */ new Set();
+      this.setSingle(null);
+      this.cursor = null;
+      this.flash(`${msg}: ${n} ${n === 1 ? "Wort" : "W\xF6rter"} (Strg + Z macht es r\xFCckg\xE4ngig)`);
+      this.changed();
+    }
+    copySelection() {
+      const words = this.p.words.filter((w) => this.selIds.has(w.id));
+      this.clip = makeClip(this.p, words);
+      if (this.clip) this.flash(`${words.length} ${words.length === 1 ? "Wort" : "W\xF6rter"} kopiert`);
+      return this.clip;
+    }
+    /** Einfügen nahe der Maus an der ersten passenden Stelle; danach ist das Eingefügte markiert. */
+    pasteClip(clip) {
+      if (this.entry || this.clueOpen) this.finishEntry();
+      const words = clip.words.map((w) => ({ ...w, id: uid() }));
+      const anchor = this.lastCell ?? this.viewCenterCell();
+      const offs = [];
+      const R = 25;
+      for (let dr = -R; dr <= R; dr++) for (let dc = -R; dc <= R; dc++) offs.push([dr, dc]);
+      offs.sort((a, b) => a[0] ** 2 + a[1] ** 2 - (b[0] ** 2 + b[1] ** 2));
+      for (const [dr, dc] of offs) {
+        const res = placeGroup(this.p, words, clip.letters, anchor.r + dr, anchor.c + dc, { frameUnlocked: this.frameUnlocked });
+        if (res.ok) {
+          this.history.record(this.p);
+          this.p = res.puzzle;
+          this.normalizeRect();
+          this.selIds = new Set(res.ids);
+          this.selWordId = res.ids[0] ?? null;
+          this.cursor = null;
+          this.flash("Eingef\xFCgt \u2013 zum Verschieben am Fragek\xE4stchen ziehen oder Pfeiltasten", 4e3);
+          this.changed();
+          return;
+        }
+      }
+      this.flash("Kein freier Platz in der N\xE4he gefunden");
+    }
+    viewCenterCell() {
+      const r = this.el.svg.getBoundingClientRect();
+      return this.toCell(r.left + r.width / 2, r.top + r.height / 2);
+    }
+    /** Markierte Wörter per Pfeiltaste um ein Feld verschieben. */
+    nudge(dr, dc) {
+      const words = this.p.words.filter((w) => this.selIds.has(w.id));
+      if (!words.length) return;
+      const res = placeGroup(without(this.p, this.selIds), words, collectLetters(this.p, words), dr, dc, { frameUnlocked: this.frameUnlocked });
+      if (!res.ok) {
+        this.flash(`${res.reason ?? "Hier nicht m\xF6glich"} \u2013 nicht verschoben`);
+        return;
+      }
+      this.history.record(this.p);
+      this.p = res.puzzle;
+      this.normalizeRect();
+      this.changed();
+    }
     deleteWord(id) {
       this.history.record(this.p);
       removeWord(this.p, id);
-      this.selWordId = null;
+      this.setSingle(null);
       this.cursor = null;
       this.flash("Wort gel\xF6scht (Strg + Z macht es r\xFCckg\xE4ngig)");
       this.changed();
@@ -1580,7 +1909,7 @@
       } else {
         this.cursor = cells[0];
       }
-      this.selWordId = w.id;
+      this.setSingle(w.id);
       this.render();
     }
     finishEntry() {
@@ -1600,7 +1929,7 @@
       if (this.p.mode !== "rect" || !this.settings.autoClue) return 0;
       let n = 0;
       for (let guard = 0; guard < 50; guard++) {
-        const run = openRuns(this.p).find((r) => clueOptions(this.p, r).length === 1);
+        const run = openRuns(this.p).find((r) => isClosed(this.p, r) && clueOptions(this.p, r).length === 1);
         if (!run) break;
         const o = clueOptions(this.p, run)[0];
         this.p.words.push({ id: uid(), clue: o.clue, start: o.start, dir: o.dir, length: o.length, text: "" });
@@ -1629,7 +1958,7 @@
       if (prev) this.p = prev;
       this.entry = null;
       this.cursor = null;
-      this.selWordId = null;
+      this.setSingle(null);
       this.flash("Neues Wort verworfen");
       this.changed();
     }
@@ -1704,7 +2033,7 @@
       }
       const w = ws.find((x) => x.dir === axis) ?? ws.find((x) => cur && x.id === cur.id) ?? ws[0];
       if (this.entry) this.finishEntry();
-      this.selWordId = w.id;
+      this.setSingle(w.id);
       this.cursor = n;
       this.render();
       this.panel.reveal(w.id);
@@ -1718,6 +2047,25 @@
       if (this.el.sizeDialog.open) return;
       if ((e.ctrlKey || e.metaKey) && !typing) {
         const k = e.key.toLowerCase();
+        if (k === "a") {
+          e.preventDefault();
+          if (this.entry || this.clueOpen) this.finishEntry();
+          this.selIds = new Set(this.p.words.map((w) => w.id));
+          this.selWordId = this.p.words[0]?.id ?? null;
+          this.cursor = null;
+          this.showHint(SELECT_HINT);
+          this.render();
+          return;
+        }
+        if (k === "c" || k === "x") {
+          if (this.selIds.size) this.copySelection();
+          return;
+        }
+        if (k === "v") {
+          clearTimeout(this.pasteTimer);
+          this.pasteTimer = window.setTimeout(() => this.clip && this.pasteClip(this.clip), 80);
+          return;
+        }
         if (k === "z" && !e.shiftKey) {
           e.preventDefault();
           this.action("undo");
@@ -1742,7 +2090,10 @@
       }
       if (e.key === "Escape") {
         if (this.entry?.isNew) this.discardNew();
-        else this.select(null);
+        else {
+          this.select(null);
+          this.showHint();
+        }
         return;
       }
       if (this.cursor) {
@@ -1792,13 +2143,21 @@
         }
         return;
       }
-      const sel = findWord(this.p, this.selWordId);
-      if (sel) {
-        if (e.key === "Delete" || e.key === "Backspace") {
+      if (this.selIds.size) {
+        const arrows = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
+        if (arrows[e.key]) {
           e.preventDefault();
-          this.deleteWord(sel.id);
+          this.nudge(...arrows[e.key]);
           return;
         }
+        if (e.key === "Delete" || e.key === "Backspace") {
+          e.preventDefault();
+          this.deleteSelection();
+          return;
+        }
+      }
+      const sel = findWord(this.p, this.selWordId);
+      if (sel) {
         if (e.key === "Enter") {
           e.preventDefault();
           this.openClueEditor(sel);
@@ -1828,7 +2187,7 @@
           break;
         }
         case "delete":
-          if (this.selWordId) this.deleteWord(this.selWordId);
+          this.deleteSelection();
           break;
         case "zoom-in":
           this.zoomBy(1.2);
@@ -1941,7 +2300,7 @@
         if (mode === "new") {
           const kind = d.querySelector('input[name="kind"]:checked')?.value ?? "rect";
           this.p = newPuzzle(r, c, kind);
-          this.selWordId = null;
+          this.setSingle(null);
           this.cursor = null;
         } else {
           this.p.frame = { rows: r, cols: c };
@@ -1962,7 +2321,7 @@
         if (this.entry || this.clueOpen) this.finishEntry();
         this.history.record(this.p);
         this.p = p;
-        this.selWordId = null;
+        this.setSingle(null);
         this.cursor = null;
         this.changed();
         this.fitView();

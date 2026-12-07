@@ -83,9 +83,24 @@ Zellenmitte, dort die Spitze in Laufrichtung; Außenkante der Spitze bündig mit
 
 - **Prüfung** (beide Arten)
 - Rechteck-Hilfen: **Fortschritt** (Füllgrad, doppelt geprüfte Buchstaben, Löcher schraffiert),
-  **Offene Reihen** (Buchstabenreihen ohne Frage strichliert, Klick aufs „+“ setzt das Fragekästchen),
-  **Fragekästchen automatisch** (wenn es nur einen möglichen Platz gibt; Standard aus),
+  **Offene Reihen** (Buchstabenreihen ohne Frage strichliert, Klick aufs „+“ setzt das Fragekästchen;
+  **„+“ ziehen** setzt die Frage weiter weg und verlängert das Wort – gerade dahinter = gerader Pfeil,
+  eine Spalte/Zeile daneben = geknickter Pfeil),
+  **Fragekästchen automatisch** (nur bei geschlossenen Reihen, die nicht mehr wachsen können, und nur
+  wenn es genau einen Platz gibt; Standard aus),
   **Engpässe** (kommt mit dem Wörterbuch).
+
+### Auswählen, Verschieben, Kopieren
+
+- Klick aufs Fragekästchen markiert das Wort. **Ziehen am Fragekästchen eines markierten Wortes verschiebt**
+  (Ziehen an einem nicht markierten Fragekästchen legt weiterhin eine zweite Frage an).
+- **Shift + Ziehen**: Auswahlrechteck – markiert Wörter, die vollständig darin liegen.
+  **Strg/Shift + Klick**: einzelnes Wort an-/abwählen. **Strg + A**: alles.
+- Verschieben per Maus oder **Pfeiltasten**; Buchstaben kreuzender Wörter bleiben bei diesen.
+- Konflikte (andere Buchstaben, Regelverstoß) werden während des Ziehens bernsteinfarben gezeigt
+  (z. B. „D/N“); lässt man trotzdem los, wird **nicht** verschoben.
+- **Entf** löscht, **Strg + C / X / V** kopiert/schneidet aus/fügt ein (auch zwischen Rätseln/Tabs).
+  Eingefügt wird nahe der Maus an der ersten passenden Stelle; danach ist das Eingefügte markiert.
 
 ### Fragenliste
 

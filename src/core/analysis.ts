@@ -1,7 +1,7 @@
 /**
  * Auswertungen für die Rechteck-Hilfen: offene Reihen, Füllgrad, Löcher.
  */
-import { buildIndex, checkPlacement, key, posKey, type Dir, type Pos, type Puzzle, type WordShape } from './model';
+import { buildIndex, checkPlacement, inFrame, key, posKey, type Dir, type Pos, type Puzzle, type WordShape } from './model';
 
 export interface Run {
   dir: Dir;
@@ -79,4 +79,40 @@ export function frameStats(p: Puzzle): FrameStats {
     }
   }
   return { total: p.frame.rows * p.frame.cols, filled, letters, checked, holes };
+}
+
+/**
+ * Geschlossene Reihe: kann an keinem Ende mehr wachsen (dort liegt Rahmenrand,
+ * ein Fragekästchen oder ein Buchstabe). Nur solche schließt die Automatik.
+ */
+export function isClosed(p: Puzzle, run: Run): boolean {
+  const idx = buildIndex(p);
+  const [dr, dc] = run.dir === 'across' ? [0, 1] : [1, 0];
+  const first = run.cells[0];
+  const last = run.cells[run.cells.length - 1];
+  const free = (pos: Pos) => {
+    if (p.mode === 'rect' && !inFrame(p, pos)) return false;
+    const info = idx.get(posKey(pos));
+    return !info || (info.clueWords.length === 0 && info.letterWords.length === 0);
+  };
+  return !free({ r: first.r - dr, c: first.c - dc }) && !free({ r: last.r + dr, c: last.c + dc });
+}
+
+/**
+ * „+“ ziehen: Frage an Zielfeld t setzen und die Reihe nach hinten bis dorthin verlängern.
+ * Gerade dahinter = gerader Pfeil, eine Spalte/Zeile daneben = geknickter Pfeil.
+ */
+export function extendRunShape(run: Run, t: Pos): WordShape | null {
+  const first = run.cells[0];
+  const last = run.cells[run.cells.length - 1];
+  if (run.dir === 'down') {
+    if (t.c === first.c && t.r < first.r) return { clue: t, start: 'below', dir: 'down', length: last.r - t.r };
+    if (t.c === first.c - 1 && t.r <= first.r) return { clue: t, start: 'right', dir: 'down', length: last.r - t.r + 1 };
+    if (t.c === first.c + 1 && t.r <= first.r) return { clue: t, start: 'left', dir: 'down', length: last.r - t.r + 1 };
+  } else {
+    if (t.r === first.r && t.c < first.c) return { clue: t, start: 'right', dir: 'across', length: last.c - t.c };
+    if (t.r === first.r - 1 && t.c <= first.c) return { clue: t, start: 'below', dir: 'across', length: last.c - t.c + 1 };
+    if (t.r === first.r + 1 && t.c <= first.c) return { clue: t, start: 'above', dir: 'across', length: last.c - t.c + 1 };
+  }
+  return null;
 }

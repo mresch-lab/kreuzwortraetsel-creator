@@ -19,6 +19,7 @@ import {
 } from '../core/model';
 import { plainText } from '../core/textfit';
 import type { Run } from '../core/analysis';
+import type { Conflict } from '../core/group';
 import { CELL, CLUE_FONT, CLUE_WEIGHT, LETTER_FONT, clueTextBox, fitClue, wordIssues } from './layout';
 
 // ---- Farben (bewusst kein Rot) ----
@@ -66,7 +67,15 @@ export interface Proposal {
 
 export interface RenderInput {
   p: Puzzle;
+  /** Hauptauswahl (Längen-Anfasser, Fragenliste) */
   selWordId: string | null;
+  /** alle markierten Wörter */
+  selIds: Set<string>;
+  /** Verschieben/Einfügen: Felder mit Problemen und Buchstabenkonflikte */
+  moveBad: Pos[];
+  conflicts: Conflict[];
+  /** Auswahlrechteck in Weltkoordinaten */
+  marquee: { x: number; y: number; w: number; h: number } | null;
   cursor: Pos | null;
   /** Felder, die beim Eintippen übersprungen werden (fix durch Kreuzung) */
   fixedKeys: Set<string>;
@@ -120,8 +129,9 @@ export function renderWorld(inp: RenderInput): string {
     const [r, c] = k.split(',').map(Number);
     out.push(rect(r, c, `fill="${COLOR.fixed}"`));
   }
-  if (sel) {
-    for (const c of wordCells(sel)) out.push(rect(c.r, c.c, `fill="${COLOR.accentSoft}"`));
+  for (const w of p.words) {
+    if (!inp.selIds.has(w.id)) continue;
+    for (const c of wordCells(w)) out.push(rect(c.r, c.c, `fill="${COLOR.accentSoft}"`));
   }
   if (inp.cursor) out.push(rect(inp.cursor.r, inp.cursor.c, `fill="${COLOR.accentCursor}"`));
 
@@ -161,6 +171,23 @@ export function renderWorld(inp: RenderInput): string {
 
   // Offene Reihen (Rechteck-Hilfe)
   for (const pr of inp.proposals) out.push(renderProposal(pr));
+
+  // Verschieben/Einfügen: Probleme markieren (bernsteinfarben, nie rot)
+  for (const b of inp.moveBad) {
+    out.push(`<rect x="${b.c * CELL + 1.5}" y="${b.r * CELL + 1.5}" width="${CELL - 3}" height="${CELL - 3}" fill="${COLOR.warnSoft}" stroke="${COLOR.warn}" stroke-width="2.5" rx="2"/>`);
+  }
+  for (const k of inp.conflicts) {
+    const x = k.pos.c * CELL;
+    const y = k.pos.r * CELL;
+    out.push(
+      `<rect x="${x + 1.5}" y="${y + 1.5}" width="${CELL - 3}" height="${CELL - 3}" fill="#fff8e6" stroke="${COLOR.warn}" stroke-width="2.5" rx="2"/>` +
+        `<text x="${x + CELL / 2}" y="${y + CELL / 2 + 1}" font-family="${esc(LETTER_FONT)}" font-size="13" font-weight="700" text-anchor="middle" dominant-baseline="central" fill="${COLOR.warn}">${esc(k.existing)}/${esc(k.incoming)}</text>`,
+    );
+  }
+  if (inp.marquee) {
+    const m = inp.marquee;
+    out.push(`<rect x="${m.x}" y="${m.y}" width="${m.w}" height="${m.h}" fill="rgba(47,107,255,0.07)" stroke="${COLOR.accent}" stroke-width="1.5" stroke-dasharray="6 4" pointer-events="none"/>`);
+  }
 
   // 9) Vorschau beim Ziehen
   if (inp.preview) out.push(renderPreview(inp.preview));
@@ -297,7 +324,7 @@ function renderClueCell(p: Puzzle, pos: Pos, inp: RenderInput): string {
       `<text class="clue" font-family="${esc(CLUE_FONT)}" font-weight="${CLUE_WEIGHT}" font-stretch="condensed" font-size="${fit.size}" fill="${COLOR.clueText}" text-anchor="middle">${tspans}</text>`,
     );
     // Auswahl
-    if (w.id === inp.selWordId) {
+    if (inp.selIds.has(w.id)) {
       const hy = split ? y0 + box.y - 0.5 : y0 + 1.5;
       const hh = split ? CELL / 2 - 2 : CELL - 3;
       parts.push(

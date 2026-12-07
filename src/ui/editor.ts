@@ -32,7 +32,8 @@ import {
   type WordShape,
 } from '../core/model';
 import { History } from '../core/history';
-import { clueOptions, frameStats, openRuns, type FrameStats, type Run } from '../core/analysis';
+import { clueOptions, extendRunShape, frameStats, isClosed, openRuns, type FrameStats, type Run } from '../core/analysis';
+import { collectLetters, isClip, makeClip, placeGroup, without, type Clip, type GroupResult } from '../core/group';
 import { CELL, fitClue, isSplit, wordIssues } from './layout';
 import { LOCK_POS, frameHandles, gridPatternDefs, handlePos, renderWorld, type FrameBox, type FrameEdge, type Preview, type Proposal } from './render';
 import { Panel, type PanelHost } from './panel';
@@ -44,6 +45,7 @@ const DEFAULT_COLS = 15;
 const ZOOM_MIN = 0.25;
 const ZOOM_MAX = 5;
 const LETTER_HINT = 'Buchstaben tippen · Leertaste/Tab: Feld überspringen · Shift+Tab: zurück · Enter: fertig · Esc: Wort verwerfen';
+const SELECT_HINT = 'Am markierten Fragekästchen ziehen oder Pfeiltasten: verschieben · Entf: löschen · Strg + C / X / V · Esc: Auswahl aufheben';
 const HINT =
   'Ziehen: Wort anlegen · Klick auf Fragekästchen: auswählen · Doppelklick: Frage bearbeiten · Leertaste + Ziehen: verschieben · Strg + Mausrad: zoomen';
 
@@ -65,7 +67,23 @@ type Drag =
       bent: boolean;
       shape: WordShape | null;
       result: PlacementResult | null;
+      /** Start auf einem „+“: Reihe nach hinten verlängern */
+      run?: Run;
     }
+  | {
+      kind: 'move';
+      start: Pos;
+      half: 0 | 1;
+      /** angeklicktes Wort (für reinen Klick ohne Verschieben) */
+      clickedId: string;
+      base: Puzzle;
+      words: Word[];
+      letters: Record<string, string>;
+      dr: number;
+      dc: number;
+      result: GroupResult | null;
+    }
+  | { kind: 'marquee'; a: { x: number; y: number }; b: { x: number; y: number }; start: Pos; half: 0 | 1; ids: Set<string> }
   | { kind: 'pan'; x: number; y: number; tx: number; ty: number }
   | { kind: 'length'; wordId: string; shape: WordShape | null; result: PlacementResult | null }
   | { kind: 'frame'; edge: FrameEdge; frame: FrameBox };
@@ -97,6 +115,11 @@ export class Editor implements PanelHost {
   private history = new History();
   private view = { s: 1, tx: 0, ty: 0 };
   private selWordId: string | null = null;
+  /** alle markierten Wörter (enthält selWordId) */
+  private selIds = new Set<string>();
+  private clip: Clip | null = null;
+  private lastCell: Pos | null = null;
+  private pasteTimer = 0;
   private cursor: Pos | null = null;
   private entry: Entry | null = null;
   private drag: Drag | null = null;
@@ -134,7 +157,9 @@ export class Editor implements PanelHost {
 
   render(): void {
     const sel = findWord(this.p, this.selWordId);
-    if (!sel) this.selWordId = null;
+    if (!sel) this.setSingle(null);
+    for (const id of [...this.selIds]) if (!findWord(this.p, id)) this.selIds.delete(id);
+    if (this.selWordId) this.selIds.add(this.selWordId);
     const fixedKeys = new Set<string>();
     if (this.entry?.isNew && this.entry.phase === 'letters' && sel) {
       const cells = wordCells(sel);
@@ -170,14 +195,24 @@ export class Editor implements PanelHost {
     }
     const reason =
       this.drag && (this.drag.kind === 'create' || this.drag.kind === 'length') ? this.drag.result?.reason : undefined;
+    // Verschieben / Auswahlrechteck
+    const mv = this.drag?.kind === 'move' && this.drag.result ? this.drag : null;
+    const mq = this.drag?.kind === 'marquee' ? this.drag : null;
+    const shownIds = mv ? new Set(mv.words.map((w) => w.id)) : mq ? mq.ids : this.selIds;
     this.el.world.innerHTML = renderWorld({
-      p: this.p,
+      p: mv ? mv.result!.puzzle : this.p,
       selWordId: this.selWordId,
+      selIds: shownIds,
+      moveBad: mv ? mv.result!.bad : [],
+      conflicts: mv ? mv.result!.conflicts : [],
+      marquee: mq
+        ? { x: Math.min(mq.a.x, mq.b.x), y: Math.min(mq.a.y, mq.b.y), w: Math.abs(mq.a.x - mq.b.x), h: Math.abs(mq.a.y - mq.b.y) }
+        : null,
       cursor: this.cursor,
       fixedKeys,
       preview,
       validate: this.settings.validate,
-      showHandle: !!sel && !this.drag && !this.entry,
+      showHandle: !!sel && this.selIds.size <= 1 && !this.drag && !this.entry,
       holes: stats?.holes ?? null,
       proposals: this.proposals,
       framePreview,
@@ -219,7 +254,7 @@ export class Editor implements PanelHost {
     this.el.helpersMenu.classList.toggle('free-mode', this.p.mode === 'free');
     q('undo')!.disabled = !this.history.canUndo;
     q('redo')!.disabled = !this.history.canRedo;
-    q('delete')!.disabled = !this.selWordId;
+    q('delete')!.disabled = this.selIds.size === 0;
     const n = this.p.words.length;
     const open = this.settings.validate ? this.p.words.filter((w) => wordIssues(this.p, w).length).length : 0;
     this.el.stats.textContent = `${n} ${n === 1 ? 'Wort' : 'Wörter'}${this.settings.validate && open ? ` · ${open} mit Hinweisen` : ''} · Rahmen ${this.p.frame.cols} × ${this.p.frame.rows}`;
@@ -317,6 +352,40 @@ export class Editor implements PanelHost {
     window.addEventListener('resize', () => this.render());
 
     document.addEventListener('keydown', (e) => this.onKeyDown(e));
+    // Zwischenablage (funktioniert auch zwischen zwei Rätseln/Tabs)
+    const inField = (t: EventTarget | null) => t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement;
+    document.addEventListener('copy', (e) => {
+      if (inField(e.target) || !this.selIds.size) return;
+      const clip = this.copySelection();
+      if (clip) {
+        e.clipboardData?.setData('text/plain', JSON.stringify(clip));
+        e.preventDefault();
+      }
+    });
+    document.addEventListener('cut', (e) => {
+      if (inField(e.target) || !this.selIds.size) return;
+      const clip = this.copySelection();
+      if (clip) {
+        e.clipboardData?.setData('text/plain', JSON.stringify(clip));
+        e.preventDefault();
+        this.deleteSelection('Ausgeschnitten');
+      }
+    });
+    document.addEventListener('paste', (e) => {
+      if (inField(e.target)) return;
+      clearTimeout(this.pasteTimer);
+      try {
+        const data = JSON.parse(e.clipboardData?.getData('text/plain') ?? '');
+        if (isClip(data)) {
+          e.preventDefault();
+          this.pasteClip(data);
+          return;
+        }
+      } catch {
+        /* kein Rätselinhalt in der Zwischenablage */
+      }
+      if (this.clip) this.pasteClip(this.clip);
+    });
     document.addEventListener('keyup', (e) => {
       if (e.key === ' ' && this.spaceDown) {
         this.spaceDown = false;
@@ -403,6 +472,17 @@ export class Editor implements PanelHost {
     }
 
     const cell = this.toCell(e.clientX, e.clientY);
+    const half = (wpt.y - cell.r * CELL < CELL / 2 ? 0 : 1) as 0 | 1;
+
+    // Shift/Strg: Auswahlrechteck bzw. (ohne Bewegung) einzelnes Wort an/abwählen
+    if (e.shiftKey || e.ctrlKey || e.metaKey) {
+      if (this.entry) this.finishEntry();
+      this.cursor = null;
+      this.drag = { kind: 'marquee', a: wpt, b: wpt, start: cell, half, ids: new Set(this.selIds) };
+      svg.setPointerCapture(e.pointerId);
+      return;
+    }
+
     // Während der Eingabe eines neuen Wortes: Klick in dieses Wort setzt nur den Cursor
     if (this.entry?.isNew && this.entry.phase === 'letters') {
       const w = findWord(this.p, this.entry.wordId);
@@ -419,9 +499,32 @@ export class Editor implements PanelHost {
       this.placeCursor(cell);
       return;
     }
-    const half = (wpt.y - cell.r * CELL < CELL / 2 ? 0 : 1) as 0 | 1;
+    // Ziehen am Fragekästchen eines markierten Wortes = verschieben
+    if (info && info.clueWords.length) {
+      const ws = wordsAtClue(this.p, cell);
+      const w = ws.length > 1 ? ws[half] : ws[0];
+      if (w && this.selIds.has(w.id)) {
+        const words = this.p.words.filter((x) => this.selIds.has(x.id));
+        this.drag = {
+          kind: 'move',
+          start: cell,
+          half,
+          clickedId: w.id,
+          base: without(this.p, this.selIds),
+          words,
+          letters: collectLetters(this.p, words),
+          dr: 0,
+          dc: 0,
+          result: null,
+        };
+        svg.setPointerCapture(e.pointerId);
+        return;
+      }
+    }
+    const prop = this.proposals.find((x) => x.option && x.option.clue.r === cell.r && x.option.clue.c === cell.c);
     this.drag = {
       kind: 'create',
+      run: prop?.run,
       start: cell,
       onClue: !!info && info.clueWords.length > 0,
       half,
@@ -435,8 +538,30 @@ export class Editor implements PanelHost {
 
   private onPointerMove(e: PointerEvent): void {
     const d = this.drag;
+    this.lastCell = this.toCell(e.clientX, e.clientY);
     if (!d) {
       this.updateHoverCursor(e);
+      return;
+    }
+    if (d.kind === 'marquee') {
+      d.b = this.toWorld(e.clientX, e.clientY);
+      d.ids = this.wordsInRect(d.a, d.b);
+      this.render();
+      return;
+    }
+    if (d.kind === 'move') {
+      const cell = this.toCell(e.clientX, e.clientY);
+      const dr = cell.r - d.start.r;
+      const dc = cell.c - d.start.c;
+      if (dr === d.dr && dc === d.dc) return;
+      d.dr = dr;
+      d.dc = dc;
+      d.result = dr || dc ? placeGroup(d.base, d.words, d.letters, dr, dc, { frameUnlocked: this.frameUnlocked }) : null;
+      if (d.result && !d.result.ok) {
+        this.el.status.textContent = d.result.reason ?? 'Hier nicht möglich';
+        this.el.status.classList.add('flash');
+      } else this.showHint(d.result ? 'Loslassen, um hier abzulegen' : SELECT_HINT);
+      this.render();
       return;
     }
     if (d.kind === 'pan') {
@@ -494,10 +619,12 @@ export class Editor implements PanelHost {
       if (!d.firstStep) {
         d.firstStep = Math.abs(dc) >= Math.abs(dr) ? (dc > 0 ? 'right' : 'left') : dr > 0 ? 'below' : 'above';
       }
-      d.shape = gestureToShape(d, dr, dc);
-      d.result = checkPlacement(this.p, d.shape, { frameUnlocked: this.frameUnlocked });
+      d.shape = d.run ? extendRunShape(d.run, cell) : gestureToShape(d, dr, dc);
+      d.result = d.shape
+        ? checkPlacement(this.p, d.shape, { frameUnlocked: this.frameUnlocked })
+        : { ok: false, reason: 'Vom + aus nach hinten (gerade) oder eine Spalte/Zeile daneben ziehen', badCells: [] };
     }
-    const newKey = d.shape ? `${d.shape.start}${d.shape.dir}${d.shape.length}` : '';
+    const newKey = d.shape ? `${d.shape.start}${d.shape.dir}${d.shape.length}` : d.result ? `x${dr},${dc}` : '';
     if (newKey !== prevKey) {
       if (d.result) this.showDragStatus(d.result);
       else this.showHint();
@@ -512,6 +639,50 @@ export class Editor implements PanelHost {
     if (!d) return;
     if (d.kind === 'pan') {
       this.el.canvas.classList.remove('panning');
+      return;
+    }
+    if (d.kind === 'marquee') {
+      const moved = Math.hypot(d.a.x - d.b.x, d.a.y - d.b.y) * this.view.s > 4;
+      if (moved) {
+        this.selIds = d.ids;
+        this.selWordId = [...d.ids][0] ?? null;
+      } else {
+        // Strg/Shift + Klick: Wort an- oder abwählen
+        const ws = wordsAtClue(this.p, d.start);
+        const letterWs = buildIndex(this.p).get(posKey(d.start))?.letterWords ?? [];
+        const w = ws.length > 1 ? ws[d.half] : ws[0] ?? letterWs[0];
+        if (w) {
+          if (this.selIds.has(w.id)) this.selIds.delete(w.id);
+          else this.selIds.add(w.id);
+          this.selWordId = this.selIds.has(w.id) ? w.id : ([...this.selIds][0] ?? null);
+        }
+      }
+      if (this.selIds.size) this.showHint(SELECT_HINT);
+      this.render();
+      this.panel.reveal(this.selWordId);
+      return;
+    }
+    if (d.kind === 'move') {
+      if (!d.result) {
+        // reiner Klick auf ein markiertes Fragekästchen: nur dieses Wort auswählen
+        const now = performance.now();
+        const isDouble = this.lastClick?.id === d.clickedId && now - this.lastClick.t < 450;
+        this.lastClick = { id: d.clickedId, t: now };
+        this.select(d.clickedId);
+        const w = findWord(this.p, d.clickedId);
+        if (isDouble && w) this.openClueEditor(w);
+        return;
+      }
+      if (d.result.ok) {
+        this.history.record(this.p);
+        this.p = d.result.puzzle;
+        this.normalizeRect();
+        this.showHint(SELECT_HINT);
+        this.changed();
+      } else {
+        this.flash(`${d.result.reason ?? 'Hier nicht möglich'} – nicht verschoben`);
+        this.render();
+      }
       return;
     }
     if (d.kind === 'frame') {
@@ -556,8 +727,8 @@ export class Editor implements PanelHost {
         if (isDouble && w) this.openClueEditor(w);
       } else {
         // Klick auf ein vorgeschlagenes Fragekästchen (offene Reihe)
-        const prop = this.proposals.find((x) => x.option && x.option.clue.r === d.start.r && x.option.clue.c === d.start.c);
-        if (prop?.option) this.createWord(prop.option);
+        const prop = d.run && this.proposals.find((x) => x.run === d.run);
+        if (prop && prop.option) this.createWord(prop.option);
         else this.select(null);
       }
       return;
@@ -610,7 +781,8 @@ export class Editor implements PanelHost {
     const info = buildIndex(this.p).get(posKey(this.toCell(e.clientX, e.clientY)));
     const cell = this.toCell(e.clientX, e.clientY);
     const isProp = this.proposals.some((x) => x.option && x.option.clue.r === cell.r && x.option.clue.c === cell.c);
-    cv.dataset.hover = info?.letterWords.length ? 'letter' : info?.clueWords.length || isProp ? 'clue' : 'empty';
+    const onSelClue = !!info?.clueWords.some((w) => this.selIds.has(w.id));
+    cv.dataset.hover = onSelClue ? 'move' : info?.letterWords.length ? 'letter' : info?.clueWords.length || isProp ? 'clue' : 'empty';
   }
 
   private onWheel(e: WheelEvent): void {
@@ -637,16 +809,24 @@ export class Editor implements PanelHost {
     const w: Word = { id: uid(), clue: shape.clue, start: shape.start, dir: shape.dir, length: shape.length, text: '' };
     this.p.words.push(w);
     this.normalizeRect();
-    this.selWordId = w.id;
+    this.setSingle(w.id);
     this.cursor = null;
     this.entry = { wordId: w.id, isNew: true, phase: 'clue', fixed: fixedIndices(this.p, w) };
     this.changed();
     this.openClueEditor(w);
   }
 
-  private select(id: string | null): void {
+  /** Genau ein Wort (oder keins) markieren. */
+  private setSingle(id: string | null): void {
     this.selWordId = id;
+    this.selIds = new Set(id ? [id] : []);
+  }
+
+  private select(id: string | null): void {
+    this.setSingle(id);
+    this.selIds = new Set(id ? [id] : []);
     this.cursor = null;
+    if (id) this.showHint(SELECT_HINT);
     this.render();
     this.panel.reveal(id);
   }
@@ -662,16 +842,96 @@ export class Editor implements PanelHost {
     } else {
       w = ws.find((x) => current && x.dir === current.dir) ?? ws.find((x) => x.dir === 'across') ?? ws[0];
     }
-    this.selWordId = w.id;
+    this.setSingle(w.id);
+    this.selIds = new Set([w.id]);
     this.cursor = cell;
     this.render();
     this.panel.reveal(w.id);
   }
 
+  /** Wörter, die vollständig im Rechteck (Weltkoordinaten) liegen. */
+  private wordsInRect(a: { x: number; y: number }, b: { x: number; y: number }): Set<string> {
+    const r0 = Math.floor(Math.min(a.y, b.y) / CELL);
+    const r1 = Math.floor(Math.max(a.y, b.y) / CELL);
+    const c0 = Math.floor(Math.min(a.x, b.x) / CELL);
+    const c1 = Math.floor(Math.max(a.x, b.x) / CELL);
+    const ids = new Set<string>();
+    for (const w of this.p.words) {
+      if ([w.clue, ...wordCells(w)].every((c) => c.r >= r0 && c.r <= r1 && c.c >= c0 && c.c <= c1)) ids.add(w.id);
+    }
+    return ids;
+  }
+
+  private deleteSelection(msg = 'Gelöscht'): void {
+    if (!this.selIds.size) return;
+    this.history.record(this.p);
+    const n = this.selIds.size;
+    this.p = without(this.p, this.selIds);
+    this.selIds = new Set();
+    this.setSingle(null);
+    this.cursor = null;
+    this.flash(`${msg}: ${n} ${n === 1 ? 'Wort' : 'Wörter'} (Strg + Z macht es rückgängig)`);
+    this.changed();
+  }
+
+  private copySelection(): Clip | null {
+    const words = this.p.words.filter((w) => this.selIds.has(w.id));
+    this.clip = makeClip(this.p, words);
+    if (this.clip) this.flash(`${words.length} ${words.length === 1 ? 'Wort' : 'Wörter'} kopiert`);
+    return this.clip;
+  }
+
+  /** Einfügen nahe der Maus an der ersten passenden Stelle; danach ist das Eingefügte markiert. */
+  private pasteClip(clip: Clip): void {
+    if (this.entry || this.clueOpen) this.finishEntry();
+    const words = clip.words.map((w) => ({ ...w, id: uid() }));
+    const anchor = this.lastCell ?? this.viewCenterCell();
+    // Kandidaten nach Abstand zur Maus sortiert
+    const offs: [number, number][] = [];
+    const R = 25;
+    for (let dr = -R; dr <= R; dr++) for (let dc = -R; dc <= R; dc++) offs.push([dr, dc]);
+    offs.sort((a, b) => a[0] ** 2 + a[1] ** 2 - (b[0] ** 2 + b[1] ** 2));
+    for (const [dr, dc] of offs) {
+      const res = placeGroup(this.p, words, clip.letters, anchor.r + dr, anchor.c + dc, { frameUnlocked: this.frameUnlocked });
+      if (res.ok) {
+        this.history.record(this.p);
+        this.p = res.puzzle;
+        this.normalizeRect();
+        this.selIds = new Set(res.ids);
+        this.selWordId = res.ids[0] ?? null;
+        this.cursor = null;
+        this.flash('Eingefügt – zum Verschieben am Fragekästchen ziehen oder Pfeiltasten', 4000);
+        this.changed();
+        return;
+      }
+    }
+    this.flash('Kein freier Platz in der Nähe gefunden');
+  }
+
+  private viewCenterCell(): Pos {
+    const r = this.el.svg.getBoundingClientRect();
+    return this.toCell(r.left + r.width / 2, r.top + r.height / 2);
+  }
+
+  /** Markierte Wörter per Pfeiltaste um ein Feld verschieben. */
+  private nudge(dr: number, dc: number): void {
+    const words = this.p.words.filter((w) => this.selIds.has(w.id));
+    if (!words.length) return;
+    const res = placeGroup(without(this.p, this.selIds), words, collectLetters(this.p, words), dr, dc, { frameUnlocked: this.frameUnlocked });
+    if (!res.ok) {
+      this.flash(`${res.reason ?? 'Hier nicht möglich'} – nicht verschoben`);
+      return;
+    }
+    this.history.record(this.p);
+    this.p = res.puzzle;
+    this.normalizeRect();
+    this.changed();
+  }
+
   private deleteWord(id: string): void {
     this.history.record(this.p);
     removeWord(this.p, id);
-    this.selWordId = null;
+    this.setSingle(null);
     this.cursor = null;
     this.flash('Wort gelöscht (Strg + Z macht es rückgängig)');
     this.changed();
@@ -787,7 +1047,7 @@ export class Editor implements PanelHost {
     } else {
       this.cursor = cells[0];
     }
-    this.selWordId = w.id;
+    this.setSingle(w.id);
     this.render();
   }
 
@@ -809,7 +1069,8 @@ export class Editor implements PanelHost {
     if (this.p.mode !== 'rect' || !this.settings.autoClue) return 0;
     let n = 0;
     for (let guard = 0; guard < 50; guard++) {
-      const run = openRuns(this.p).find((r) => clueOptions(this.p, r).length === 1);
+      // nur geschlossene Reihen – offene könnten noch wachsen (z. B. BANANA durch NA)
+      const run = openRuns(this.p).find((r) => isClosed(this.p, r) && clueOptions(this.p, r).length === 1);
       if (!run) break;
       const o = clueOptions(this.p, run)[0];
       this.p.words.push({ id: uid(), clue: o.clue, start: o.start, dir: o.dir, length: o.length, text: '' });
@@ -840,7 +1101,7 @@ export class Editor implements PanelHost {
     if (prev) this.p = prev;
     this.entry = null;
     this.cursor = null;
-    this.selWordId = null;
+    this.setSingle(null);
     this.flash('Neues Wort verworfen');
     this.changed();
   }
@@ -923,7 +1184,7 @@ export class Editor implements PanelHost {
     }
     const w = ws.find((x) => x.dir === axis) ?? ws.find((x) => cur && x.id === cur.id) ?? ws[0];
     if (this.entry) this.finishEntry();
-    this.selWordId = w.id;
+    this.setSingle(w.id);
     this.cursor = n;
     this.render();
     this.panel.reveal(w.id);
@@ -940,6 +1201,26 @@ export class Editor implements PanelHost {
 
     if ((e.ctrlKey || e.metaKey) && !typing) {
       const k = e.key.toLowerCase();
+      if (k === 'a') {
+        e.preventDefault();
+        if (this.entry || this.clueOpen) this.finishEntry();
+        this.selIds = new Set(this.p.words.map((w) => w.id));
+        this.selWordId = this.p.words[0]?.id ?? null;
+        this.cursor = null;
+        this.showHint(SELECT_HINT);
+        this.render();
+        return;
+      }
+      if (k === 'c' || k === 'x') {
+        // eigentliches Kopieren im copy/cut-Ereignis; Notlösung, falls es ausbleibt
+        if (this.selIds.size) this.copySelection();
+        return;
+      }
+      if (k === 'v') {
+        clearTimeout(this.pasteTimer);
+        this.pasteTimer = window.setTimeout(() => this.clip && this.pasteClip(this.clip), 80);
+        return;
+      }
       if (k === 'z' && !e.shiftKey) { e.preventDefault(); this.action('undo'); }
       else if (k === 'y' || (k === 'z' && e.shiftKey)) { e.preventDefault(); this.action('redo'); }
       else if (k === '0') { e.preventDefault(); this.fitView(); }
@@ -958,7 +1239,10 @@ export class Editor implements PanelHost {
     }
     if (e.key === 'Escape') {
       if (this.entry?.isNew) this.discardNew();
-      else this.select(null);
+      else {
+        this.select(null);
+        this.showHint();
+      }
       return;
     }
 
@@ -988,9 +1272,13 @@ export class Editor implements PanelHost {
       return;
     }
 
+    if (this.selIds.size) {
+      const arrows: Record<string, [number, number]> = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
+      if (arrows[e.key]) { e.preventDefault(); this.nudge(...arrows[e.key]); return; }
+      if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); this.deleteSelection(); return; }
+    }
     const sel = findWord(this.p, this.selWordId);
     if (sel) {
-      if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); this.deleteWord(sel.id); return; }
       if (e.key === 'Enter') { e.preventDefault(); this.openClueEditor(sel); return; }
       if (e.key === 'Tab') { e.preventDefault(); this.startLetters(sel); return; }
     }
@@ -1014,7 +1302,7 @@ export class Editor implements PanelHost {
         break;
       }
       case 'delete':
-        if (this.selWordId) this.deleteWord(this.selWordId);
+        this.deleteSelection();
         break;
       case 'zoom-in':
         this.zoomBy(1.2);
@@ -1142,7 +1430,7 @@ export class Editor implements PanelHost {
       if (mode === 'new') {
         const kind = (d.querySelector<HTMLInputElement>('input[name="kind"]:checked')?.value ?? 'rect') as Mode;
         this.p = newPuzzle(r, c, kind);
-        this.selWordId = null;
+        this.setSingle(null);
         this.cursor = null;
       } else {
         this.p.frame = { rows: r, cols: c };
@@ -1164,7 +1452,7 @@ export class Editor implements PanelHost {
       if (this.entry || this.clueOpen) this.finishEntry();
       this.history.record(this.p);
       this.p = p;
-      this.selWordId = null;
+      this.setSingle(null);
       this.cursor = null;
       this.changed();
       this.fitView();
@@ -1191,7 +1479,7 @@ export class Editor implements PanelHost {
     const w = findWord(this.p, id);
     if (!w) return;
     if (this.entry || this.clueOpen) this.finishEntry();
-    this.selWordId = id;
+    this.setSingle(id);
     this.cursor = wordCells(w)[0];
     this.ensureVisible(w);
     this.render();
@@ -1200,7 +1488,7 @@ export class Editor implements PanelHost {
   beginClueEdit = (id: string) => {
     this.history.record(this.p);
     if (this.selWordId !== id) {
-      this.selWordId = id;
+      this.setSingle(id);
       this.cursor = null;
     }
   };

@@ -23,8 +23,11 @@ Das fertig gebaute Programm liegt in `dist/app.js` und ist im Repo enthalten.
 | Buchstaben ändern | Feld anklicken und tippen; zweiter Klick wechselt die Richtung |
 | Wortlänge ändern | Wort auswählen, blauen Anfasser am Ende ziehen |
 | Wort löschen | Fragekästchen anklicken, Entf |
+| Verschieben | Markiertes Fragekästchen ziehen oder Pfeiltasten |
+| Mehrere markieren | Shift + Ziehen (Rechteck), Strg/Shift + Klick, Strg + A |
+| Kopieren / Einfügen | Strg + C / X / V |
 | Rahmen vergrößern | Anfasser rechts / unten / Ecke ziehen (Rechteck: links und oben fix, Klick aufs Schloss entsperrt) |
-| Offene Reihe schließen | Klick aufs blaue „+“ (Hilfe „Offene Reihen“) |
+| Offene Reihe schließen | Klick aufs blaue „+“, oder „+“ ziehen, um das Wort zu verlängern |
 | Verschieben / Zoomen | Mausrad bzw. Leertaste + Ziehen / Strg + Mausrad |
 | Rückgängig | Strg + Z / Strg + Y |
 
