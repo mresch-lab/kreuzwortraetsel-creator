@@ -186,8 +186,9 @@ function renderClueCell(p: Puzzle, pos: Pos, inp: RenderInput): string {
     }
     // Prüfung
     if (inp.validate && wordIssues(p, w).length) {
-      const my = split ? y0 + box.y + 3 : y0 + 5;
-      parts.push(`<circle cx="${x0 + CELL - 5}" cy="${my}" r="3" fill="${COLOR.warn}" stroke="#16181d" stroke-width="0.8"/>`);
+      // kleiner Punkt ganz in der Ecke, damit er den Text nicht verdeckt
+      const my = split ? y0 + box.y + 1.5 : y0 + 3.5;
+      parts.push(`<circle cx="${x0 + CELL - 3.5}" cy="${my}" r="2.3" fill="${COLOR.warn}"/>`);
     }
   });
   return parts.join('');
@@ -214,17 +215,19 @@ function renderArrow(w: Word, split: boolean): string {
     const xc = x + CELL / 2;
     return tri([[xc - T, y], [xc + T, y], [xc, y + L]]);
   }
-  const a = 6; // Abstand der Knicklinie vom Rand
-  const k = 7.5; // Länge bis zum Knick
+  // Geknickte Pfeile wie im Druck: Linie am Zellenrand bis zur Zellenmitte,
+  // dort die Spitze in Laufrichtung (ohne Linienstück nach dem Knick).
+  const a = 3.5; // Abstand der Linie vom Zellenrand
+  const m = CELL / 2; // Linie endet auf halber Höhe/Breite
   switch (w.start) {
-    case 'below': // beginnt unter der Frage, läuft nach rechts
-      return line([[x + a, y], [x + a, y + k], [x + a + 3, y + k]]) + tri([[x + a + 3, y + k - T], [x + a + 3 + L, y + k], [x + a + 3, y + k + T]]);
-    case 'above': // beginnt über der Frage, läuft nach rechts
-      return line([[x + a, y + CELL], [x + a, y + CELL - k], [x + a + 3, y + CELL - k]]) + tri([[x + a + 3, y + CELL - k - T], [x + a + 3 + L, y + CELL - k], [x + a + 3, y + CELL - k + T]]);
-    case 'right': // beginnt rechts der Frage, läuft nach unten
-      return line([[x, y + a], [x + k, y + a], [x + k, y + a + 3]]) + tri([[x + k - T, y + a + 3], [x + k + T, y + a + 3], [x + k, y + a + 3 + L]]);
-    case 'left': // beginnt links der Frage, läuft nach unten
-      return line([[x + CELL, y + a], [x + CELL - k, y + a], [x + CELL - k, y + a + 3]]) + tri([[x + CELL - k - T, y + a + 3], [x + CELL - k + T, y + a + 3], [x + CELL - k, y + a + 3 + L]]);
+    case 'below': // beginnt unter der Frage, läuft nach rechts: Linie von oben bis Mitte
+      return line([[x + a, y], [x + a, y + m]]) + tri([[x + a, y + m - T], [x + a + L, y + m], [x + a, y + m + T]]);
+    case 'above': // beginnt über der Frage, läuft nach rechts: Linie von unten bis Mitte
+      return line([[x + a, y + CELL], [x + a, y + m]]) + tri([[x + a, y + m - T], [x + a + L, y + m], [x + a, y + m + T]]);
+    case 'right': // beginnt rechts der Frage, läuft nach unten: Linie von links bis Mitte
+      return line([[x, y + a], [x + m, y + a]]) + tri([[x + m - T, y + a], [x + m + T, y + a], [x + m, y + a + L]]);
+    case 'left': // beginnt links der Frage, läuft nach unten: Linie von rechts bis Mitte
+      return line([[x + CELL, y + a], [x + m, y + a]]) + tri([[x + m - T, y + a], [x + m + T, y + a], [x + m, y + a + L]]);
   }
   return '';
 }

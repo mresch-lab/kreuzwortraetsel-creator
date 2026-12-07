@@ -509,8 +509,8 @@
         );
       }
       if (inp.validate && wordIssues(p, w).length) {
-        const my = split ? y0 + box.y + 3 : y0 + 5;
-        parts.push(`<circle cx="${x0 + CELL - 5}" cy="${my}" r="3" fill="${COLOR.warn}" stroke="#16181d" stroke-width="0.8"/>`);
+        const my = split ? y0 + box.y + 1.5 : y0 + 3.5;
+        parts.push(`<circle cx="${x0 + CELL - 3.5}" cy="${my}" r="2.3" fill="${COLOR.warn}"/>`);
       }
     });
     return parts.join("");
@@ -531,17 +531,17 @@
       const xc = x + CELL / 2;
       return tri([[xc - T, y], [xc + T, y], [xc, y + L]]);
     }
-    const a = 6;
-    const k = 7.5;
+    const a = 3.5;
+    const m = CELL / 2;
     switch (w.start) {
       case "below":
-        return line([[x + a, y], [x + a, y + k], [x + a + 3, y + k]]) + tri([[x + a + 3, y + k - T], [x + a + 3 + L, y + k], [x + a + 3, y + k + T]]);
+        return line([[x + a, y], [x + a, y + m]]) + tri([[x + a, y + m - T], [x + a + L, y + m], [x + a, y + m + T]]);
       case "above":
-        return line([[x + a, y + CELL], [x + a, y + CELL - k], [x + a + 3, y + CELL - k]]) + tri([[x + a + 3, y + CELL - k - T], [x + a + 3 + L, y + CELL - k], [x + a + 3, y + CELL - k + T]]);
+        return line([[x + a, y + CELL], [x + a, y + m]]) + tri([[x + a, y + m - T], [x + a + L, y + m], [x + a, y + m + T]]);
       case "right":
-        return line([[x, y + a], [x + k, y + a], [x + k, y + a + 3]]) + tri([[x + k - T, y + a + 3], [x + k + T, y + a + 3], [x + k, y + a + 3 + L]]);
+        return line([[x, y + a], [x + m, y + a]]) + tri([[x + m - T, y + a], [x + m + T, y + a], [x + m, y + a + L]]);
       case "left":
-        return line([[x + CELL, y + a], [x + CELL - k, y + a], [x + CELL - k, y + a + 3]]) + tri([[x + CELL - k - T, y + a + 3], [x + CELL - k + T, y + a + 3], [x + CELL - k, y + a + 3 + L]]);
+        return line([[x + CELL, y + a], [x + m, y + a]]) + tri([[x + m - T, y + a], [x + m + T, y + a], [x + m, y + a + L]]);
     }
     return "";
   }
