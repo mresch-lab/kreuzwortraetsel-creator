@@ -567,7 +567,8 @@
     if (rectMode) {
       out.push(`<rect x="0" y="0" width="${W}" height="${H}" fill="none" stroke="${COLOR.frame}" stroke-width="3" pointer-events="none"/>`);
       const fixColor = inp.frameFlash ? COLOR.warn : COLOR.frame;
-      out.push(`<path d="M 0 ${H} L 0 0 L ${W} 0" fill="none" stroke="${fixColor}" stroke-width="${inp.frameFlash ? 7 : 5}" stroke-linecap="square" pointer-events="none"/>`);
+      const o = inp.frameFlash ? 2.5 : 1.5;
+      out.push(`<path d="M ${-o} ${H + 1.5} L ${-o} ${-o} L ${W + 1.5} ${-o}" fill="none" stroke="${fixColor}" stroke-width="${inp.frameFlash ? 7 : 5}" stroke-linecap="square" pointer-events="none"/>`);
       out.push(lockIcon(-15, -15, fixColor));
     } else {
       out.push(`<rect x="0" y="0" width="${W}" height="${H}" fill="none" stroke="${COLOR.frame}" stroke-width="1.5" stroke-dasharray="8 6" opacity="0.55" pointer-events="none"/>`);

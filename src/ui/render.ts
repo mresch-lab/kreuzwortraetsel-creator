@@ -183,7 +183,9 @@ function renderFrame(p: Puzzle, inp: RenderInput): string {
     out.push(`<rect x="0" y="0" width="${W}" height="${H}" fill="none" stroke="${COLOR.frame}" stroke-width="3" pointer-events="none"/>`);
     // links und oben fix: Kanten doppelt so kräftig + Schloss in der Ecke
     const fixColor = inp.frameFlash ? COLOR.warn : COLOR.frame;
-    out.push(`<path d="M 0 ${H} L 0 0 L ${W} 0" fill="none" stroke="${fixColor}" stroke-width="${inp.frameFlash ? 7 : 5}" stroke-linecap="square" pointer-events="none"/>`);
+    // nach außen versetzt, damit die Kante nicht in die Felder ragt
+    const o = inp.frameFlash ? 2.5 : 1.5;
+    out.push(`<path d="M ${-o} ${H + 1.5} L ${-o} ${-o} L ${W + 1.5} ${-o}" fill="none" stroke="${fixColor}" stroke-width="${inp.frameFlash ? 7 : 5}" stroke-linecap="square" pointer-events="none"/>`);
     out.push(lockIcon(-15, -15, fixColor));
   } else {
     // freies Rätsel: Rahmen nur zur Orientierung
