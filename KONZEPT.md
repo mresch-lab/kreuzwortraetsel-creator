@@ -80,6 +80,22 @@ Zellenmitte, dort die Spitze in Laufrichtung; Außenkante der Spitze bündig mit
 
 Ä → AE, Ö → OE, Ü → UE, ß → SS (jeweils zwei Felder).
 
+### Grundhaltung
+
+Niederschwellig, ohne Zwang: Das Tool soll Leute nicht zur „perfekten“ Rätselform zwingen. Profi-Hilfen
+gibt es im Rechteck-Modus und im Hilfen-Menü – als Hinweise, nicht als Sperren. Blockiert wird nur, was
+technisch nicht geht (z. B. ein Wort quer durch ein Fragekästchen). Neue Rätsel starten als **freies Rätsel**.
+
+### Generator
+
+- Knopf „Generator“: Liste „Antwort = Frage“ (auch Tab/Excel, `;`, `–`, `:`), Umschalter „Antwort zuerst /
+  Frage zuerst“, Vorschau der erkannten Paare. Hat nur eine Seite keine Leerzeichen, ist das die Antwort.
+- Erzeugt ein **freies Rätsel**: viele Durchläufe (~1,5 s), lange Wörter zuerst, jedes Wort dort, wo es am
+  meisten kreuzt; Fragen immer direkt vor dem Wort (gerade Pfeile), geteilte Fragekästchen erlaubt,
+  keine seitlichen Berührungen. Bewertung: verbundene Wörter > Kreuzungen > kompakte Fläche.
+- Nicht anschließbare Wörter kommen frei darunter und werden gemeldet. Liste bleibt gespeichert → „Neu erzeugen“.
+- Danach ist alles normal bearbeitbar; Rückgängig stellt das vorige Rätsel her.
+
 ### Rahmen
 
 - Zielgröße (Spalten × Zeilen) als Rahmen; Anfasser rechts, unten und an der Ecke.
@@ -94,8 +110,8 @@ Zellenmitte, dort die Spitze in Laufrichtung; Außenkante der Spitze bündig mit
   eine Spalte/Zeile daneben = geknickter Pfeil),
   **Pflicht-Fragekästchen** (Standard an: leere Felder, in die ein Fragekästchen gehört, erscheinen sofort
   mit „?“; reine Anzeige, verschwindet von selbst, wenn sie nicht mehr gilt; von dort ziehen legt die Frage an.
-  Dunkel = dort kann wirklich kein Buchstabe stehen (keine Frage möglich) → Buchstaben blockiert.
-  Hellgrau = ein Buchstabe würde nur ein fertiges Wort verlängern → erlaubt, wenn man das bewusst tut),
+  Dunkel = sonst bekäme eine Buchstabenreihe nirgends eine Frage.
+  Hellgrau = ein Buchstabe würde nur ein fertiges Wort verlängern. Beides nur Hinweise, nichts wird blockiert),
   **Fragekästchen automatisch** (nur bei geschlossenen Reihen, die nicht mehr wachsen können, und nur
   wenn es genau einen Platz gibt; Standard aus),
   **Engpässe** (kommt mit dem Wörterbuch).

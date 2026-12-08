@@ -47,6 +47,7 @@ import { Panel, type PanelHost } from './panel';
 import { SuggestBar, type SuggestState } from './suggest';
 import { SolutionPanel } from './solutionPanel';
 import { ClueSuggestions } from './clueSuggest';
+import { generate, parseList } from '../core/generator';
 import { autoCellMm, buildPdf, downloadPdf, maxFitMm, printArea } from './pdf';
 import type { Entry as DictEntry } from '../core/dictionary';
 import { downloadPuzzle, loadPuzzle, loadSettings, readPuzzleFile, savePuzzle, saveSettings, type Settings } from './storage';
@@ -54,6 +55,7 @@ import { downloadPuzzle, loadPuzzle, loadSettings, readPuzzleFile, savePuzzle, s
 // ---- Einstellungen für Einzel-Tweaks ----
 const DEFAULT_ROWS = 20;
 const DEFAULT_COLS = 15;
+const DEFAULT_MODE: Mode = 'free'; // neue Rätsel starten frei – Rechteck ist ein bewusster Schritt
 const ZOOM_MIN = 0.25;
 const ZOOM_MAX = 5;
 const LETTER_HINT = 'Buchstaben tippen · Leertaste/Tab: Feld überspringen · Shift+Tab: zurück · Enter: fertig · Esc: Wort verwerfen';
@@ -145,6 +147,7 @@ export class Editor implements PanelHost {
   private solPicking = false;
   private solCandidates: Pos[] = [];
   private clueSug: ClueSuggestions;
+  private genUsed = false;
   private cursor: Pos | null = null;
   private entry: Entry | null = null;
   private drag: Drag | null = null;
@@ -168,7 +171,7 @@ export class Editor implements PanelHost {
   private forcedHover = false;
 
   constructor(private el: Elements) {
-    this.p = loadPuzzle() ?? newPuzzle(DEFAULT_ROWS, DEFAULT_COLS);
+    this.p = loadPuzzle() ?? newPuzzle(DEFAULT_ROWS, DEFAULT_COLS, DEFAULT_MODE);
     this.settings = loadSettings();
     this.el.svg.insertAdjacentHTML('afterbegin', gridPatternDefs());
     this.panel = new Panel(el.panel, this);
@@ -866,10 +869,9 @@ export class Editor implements PanelHost {
       if (d.shape) {
         d.merge = placeWithMerge(this.p, d.shape, { frameUnlocked: this.frameUnlocked });
         d.result = { ok: d.merge.ok, reason: d.merge.reason, badCells: d.merge.badCells };
-        const onForced = wordCells(d.shape).filter((c) => this.forced.some((f) => f.hard && f.r === c.r && f.c === c.c));
-        if (d.result.ok && onForced.length) {
-          d.result = { ok: false, reason: 'Hier muss ein Fragekästchen hin (dunkles Feld mit ?)', badCells: onForced };
-        }
+        // Pflicht-Fragekästchen sind nur ein Hinweis – erlaubt, aber unten erwähnt
+        const onForced = wordCells(d.shape).some((c) => this.forced.some((f) => f.r === c.r && f.c === c.c));
+        if (d.result.ok && onForced) d.result = { ...d.result, reason: 'Hinweis: läuft über ein Feld mit „?“ (dort gehört eigentlich eine Frage hin)' };
       } else {
         d.merge = undefined;
         d.result = { ok: false, reason: 'Vom + aus nach hinten (gerade) oder eine Spalte/Zeile daneben ziehen', badCells: [] };
@@ -1016,7 +1018,8 @@ export class Editor implements PanelHost {
   private showDragStatus(r: PlacementResult): void {
     const m = this.drag?.kind === 'create' || this.drag?.kind === 'length' ? this.drag.merge : undefined;
     const what = this.drag?.kind === 'length' ? 'Länge ändern' : 'Wort anlegen';
-    if (r.ok && m?.extended.length) this.showHint(`Loslassen: ${what} – das angrenzende Wort wächst mit (gestrichelt)`, true);
+    if (r.ok && r.reason) this.showHint(`Loslassen: ${what} · ${r.reason}`, true);
+    else if (r.ok && m?.extended.length) this.showHint(`Loslassen: ${what} – das angrenzende Wort wächst mit (gestrichelt)`, true);
     else if (r.ok) this.showHint(`Loslassen: ${what}`, true);
     else {
       this.el.status.textContent = r.reason ?? 'Nicht möglich';
@@ -1062,7 +1065,7 @@ export class Editor implements PanelHost {
     if (fc) {
       this.showHint(
         fc.hard
-          ? 'Pflicht-Fragekästchen: hier kann kein Buchstabe stehen – von hier aus ziehen, um die Frage anzulegen'
+          ? 'Hier gehört eine Frage hin, sonst bekommt eine Buchstabenreihe keine – von hier aus ziehen, um sie anzulegen'
           : 'Hier gehört ein Fragekästchen hin – außer du verlängerst das angrenzende Wort (Anfasser am Wortende); es wächst dann mit',
       );
       this.forcedHover = true;
@@ -1792,6 +1795,9 @@ export class Editor implements PanelHost {
       case 'pdf':
         this.openPdfDialog();
         break;
+      case 'generator':
+        this.openGenerator();
+        break;
       case 'save':
         downloadPuzzle(this.p);
         this.flash('Rätsel als Datei gespeichert');
@@ -1872,7 +1878,7 @@ export class Editor implements PanelHost {
     d.querySelector('#size-title')!.textContent = mode === 'new' ? 'Neues Rätsel' : 'Rahmengröße ändern';
     const modePick = d.querySelector<HTMLElement>('.mode-pick')!;
     modePick.hidden = mode !== 'new';
-    d.querySelector<HTMLInputElement>(`input[name="kind"][value="${this.p.mode}"]`)!.checked = true;
+    d.querySelector<HTMLInputElement>(`input[name="kind"][value="${mode === 'new' ? DEFAULT_MODE : this.p.mode}"]`)!.checked = true;
     d.querySelector('#size-note')!.textContent =
       mode === 'new'
         ? 'Das aktuelle Rätsel wird ersetzt. Rückgängig ist möglich, sicherer ist vorher „Speichern“.'
@@ -1902,6 +1908,67 @@ export class Editor implements PanelHost {
     };
     d.showModal();
     cols.select();
+  }
+
+  /** Generator: Liste „Antwort = Frage“ → freies Rätsel. Die Liste bleibt gespeichert (Neu würfeln). */
+  private openGenerator(): void {
+    if (this.entry || this.clueOpen) this.finishEntry();
+    const d = document.querySelector<HTMLDialogElement>('#gen-dialog')!;
+    const ta = d.querySelector<HTMLTextAreaElement>('#gen-text')!;
+    const prev = d.querySelector<HTMLElement>('#gen-preview')!;
+    const info = d.querySelector<HTMLElement>('#gen-info')!;
+    const ok = d.querySelector<HTMLButtonElement>('#gen-ok')!;
+    const orderEls = d.querySelectorAll<HTMLInputElement>('input[name="gen-order"]');
+    try {
+      const saved = JSON.parse(localStorage.getItem('kwr.generator.v1') ?? '{}');
+      if (saved.text && !ta.value) ta.value = saved.text;
+      if (saved.order) orderEls.forEach((r) => (r.checked = r.value === saved.order));
+    } catch {
+      /* egal */
+    }
+    const answerFirst = () => d.querySelector<HTMLInputElement>('input[name="gen-order"]:checked')!.value === 'answer';
+    const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    const update = () => {
+      const { items, errors } = parseList(ta.value, answerFirst());
+      prev.innerHTML =
+        items.map((it) => `<div><b>${esc(normalizeInput(it.answer))}</b><span>${esc(it.clue)}</span></div>`).join('') +
+        errors.map((n) => `<div class="err">Zeile ${n}: nicht erkannt (Antwort = Frage)</div>`).join('');
+      info.textContent = items.length
+        ? `${items.length} ${items.length === 1 ? 'Wort' : 'Wörter'} – das aktuelle Rätsel wird ersetzt (Rückgängig möglich). Nochmal erzeugen ergibt eine andere Anordnung.`
+        : '';
+      ok.disabled = items.length < 2;
+      ok.textContent = this.genUsed ? 'Neu erzeugen' : 'Rätsel erzeugen';
+    };
+    ta.oninput = update;
+    orderEls.forEach((r) => (r.onchange = update));
+    update();
+    d.returnValue = '';
+    d.onclose = () => {
+      try {
+        localStorage.setItem('kwr.generator.v1', JSON.stringify({ text: ta.value, order: answerFirst() ? 'answer' : 'clue' }));
+      } catch {
+        /* egal */
+      }
+      if (d.returnValue !== 'ok') return;
+      const { items } = parseList(ta.value, answerFirst());
+      this.flash('Rätsel wird erzeugt …');
+      // kurz warten, damit die Meldung sichtbar wird
+      setTimeout(() => {
+        const res = generate(items, 1500);
+        if (!res) return;
+        this.history.record(this.p);
+        this.p = res.puzzle;
+        this.setSingle(null);
+        this.cursor = null;
+        this.genUsed = true;
+        this.changed();
+        this.fitView();
+        const loose = res.loose.length ? ` · nicht verbunden: ${res.loose.join(', ')}` : '';
+        this.flash(`${res.connected} von ${items.length} Wörtern verbunden, ${res.crossings} Kreuzungen${loose} – „Generator“ → „Neu erzeugen“ für eine andere Anordnung`, 9000);
+      }, 30);
+    };
+    d.showModal();
+    ta.focus();
   }
 
   private openPdfDialog(): void {

@@ -1727,6 +1727,210 @@
     }
   };
 
+  // src/core/generator.ts
+  var STEP = { across: [0, 1], down: [1, 0] };
+  var SIDE = { across: "right", down: "below" };
+  var Grid = class {
+    constructor() {
+      this.cells = /* @__PURE__ */ new Map();
+      this.placed = [];
+      /** Indizes der Wörter, die nirgends angeschlossen werden konnten */
+      this.loose = [];
+      this.crossings = 0;
+      this.minR = Infinity;
+      this.maxR = -Infinity;
+      this.minC = Infinity;
+      this.maxC = -Infinity;
+    }
+    get(r, c) {
+      return this.cells.get(key(r, c));
+    }
+    cell(r, c) {
+      const k = key(r, c);
+      let x = this.cells.get(k);
+      if (!x) this.cells.set(k, x = {});
+      this.minR = Math.min(this.minR, r);
+      this.maxR = Math.max(this.maxR, r);
+      this.minC = Math.min(this.minC, c);
+      this.maxC = Math.max(this.maxC, c);
+      return x;
+    }
+    /** Anzahl Kreuzungen, oder -1 wenn das Wort hier nicht hinpasst. */
+    check(word, r, c, dir) {
+      const [dr, dc] = STEP[dir];
+      const [pr, pc] = [dc, dr];
+      const cl = this.get(r - dr, c - dc);
+      if (cl?.ch) return null;
+      if (cl?.clueSides && (cl.clueSides.length >= 2 || cl.clueSides.includes(SIDE[dir]))) return null;
+      let cross = 0;
+      for (let i = 0; i < word.length; i++) {
+        const rr = r + dr * i;
+        const cc = c + dc * i;
+        const x = this.get(rr, cc);
+        if (x?.clueSides) return null;
+        if (x?.ch) {
+          if (x.ch !== word[i] || x[dir]) return null;
+          cross++;
+          continue;
+        }
+        if (x?.endBlock) return null;
+        for (const s of [-1, 1]) {
+          if (this.get(rr + pr * s, cc + pc * s)?.ch) return null;
+        }
+      }
+      if (this.get(r + dr * word.length, c + dc * word.length)?.ch) return null;
+      return { cross, splitClue: !!cl?.clueSides?.length };
+    }
+    place(idx, word, r, c, dir, cross) {
+      const [dr, dc] = STEP[dir];
+      const cl = this.cell(r - dr, c - dc);
+      (cl.clueSides ?? (cl.clueSides = [])).push(SIDE[dir]);
+      for (let i = 0; i < word.length; i++) {
+        const x = this.cell(r + dr * i, c + dc * i);
+        x.ch = word[i];
+        x[dir] = true;
+      }
+      const after = this.get(r + dr * word.length, c + dc * word.length);
+      if (!after?.clueSides) this.cell(r + dr * word.length, c + dc * word.length).endBlock = true;
+      this.placed.push({ idx, r, c, dir });
+      this.crossings += cross;
+    }
+    /** Fläche, wenn das Wort samt Fragekästchen dazukäme. */
+    areaWith(word, r, c, dir) {
+      const [dr, dc] = STEP[dir];
+      const r0 = Math.min(this.minR, r - dr);
+      const c0 = Math.min(this.minC, c - dc);
+      const r1 = Math.max(this.maxR, r + dr * (word.length - 1));
+      const c1 = Math.max(this.maxC, c + dc * (word.length - 1));
+      const h = r1 - r0 + 1;
+      const w = c1 - c0 + 1;
+      return { area: h * w, ratio: Math.max(h / w, w / h) };
+    }
+  };
+  function attempt(items, rand) {
+    const g = new Grid();
+    const [first, ...rest] = items;
+    g.place(first.idx, first.letters, 0, 1, rand() < 0.5 ? "across" : "down", 0);
+    let pending = rest;
+    let progress = true;
+    while (progress && pending.length) {
+      progress = false;
+      const next = [];
+      for (const it of pending) {
+        let best = null;
+        for (const [k, cell] of g.cells) {
+          if (!cell.ch) continue;
+          const [r, c] = k.split(",").map(Number);
+          for (let i = 0; i < it.letters.length; i++) {
+            if (it.letters[i] !== cell.ch) continue;
+            for (const dir of ["across", "down"]) {
+              if (cell[dir]) continue;
+              const [dr, dc] = STEP[dir];
+              const sr = r - dr * i;
+              const sc = c - dc * i;
+              const res = g.check(it.letters, sr, sc, dir);
+              if (!res || res.cross === 0) continue;
+              const { area, ratio } = g.areaWith(it.letters, sr, sc, dir);
+              const score2 = res.cross * 12 + (res.splitClue ? 4 : 0) - area * 0.08 - ratio * 3 + rand() * 4;
+              if (!best || score2 > best.score) best = { r: sr, c: sc, dir, cross: res.cross, score: score2 };
+            }
+          }
+        }
+        if (best) {
+          g.place(it.idx, it.letters, best.r, best.c, best.dir, best.cross);
+          progress = true;
+        } else next.push(it);
+      }
+      pending = next;
+    }
+    for (const it of pending) {
+      const r = g.maxR + 2;
+      g.place(it.idx, it.letters, r, g.minC + 1, "across", 0);
+      g.loose.push(it.idx);
+    }
+    return g;
+  }
+  function score(g, total) {
+    const loose = g.loose.length;
+    const h = g.maxR - g.minR + 1;
+    const w = g.maxC - g.minC + 1;
+    return (total - loose) * 1e3 + g.crossings * 25 - h * w * 0.6 - Math.max(h / w, w / h) * 15;
+  }
+  function generate(inputs, budgetMs = 1500) {
+    const items = inputs.map((inp, idx) => ({ idx, letters: normalizeInput(inp.answer), len: 0 })).filter((x) => x.letters.length >= 2).map((x) => ({ ...x, len: x.letters.length }));
+    if (!items.length) return null;
+    const start = performance.now();
+    let best = null;
+    let bestScore = -Infinity;
+    let trials = 0;
+    const rand = Math.random;
+    while (trials < 8 || performance.now() - start < budgetMs && trials < 3e3) {
+      const order = [...items].sort((a, b) => b.len + rand() * 4 - (a.len + rand() * 4));
+      const g = attempt(order, rand);
+      const s = score(g, items.length);
+      if (s > bestScore) {
+        bestScore = s;
+        best = g;
+      }
+      trials++;
+    }
+    return toPuzzle(best, inputs, trials);
+  }
+  function toPuzzle(g, inputs, trials) {
+    const p = newPuzzle(g.maxR - g.minR + 1, g.maxC - g.minC + 1, "free");
+    const dr0 = -g.minR;
+    const dc0 = -g.minC;
+    for (const pl of g.placed) {
+      const letters = normalizeInput(inputs[pl.idx].answer);
+      const [dr, dc] = STEP[pl.dir];
+      const w = {
+        id: uid(),
+        clue: { r: pl.r - dr + dr0, c: pl.c - dc + dc0 },
+        start: SIDE[pl.dir],
+        dir: pl.dir,
+        length: letters.length,
+        text: inputs[pl.idx].clue.trim()
+      };
+      p.words.push(w);
+      for (let i = 0; i < letters.length; i++) p.letters[key(pl.r + dr * i + dr0, pl.c + dc * i + dc0)] = letters[i];
+    }
+    const looseIdx = g.loose;
+    return {
+      puzzle: p,
+      connected: g.placed.length - looseIdx.length,
+      loose: looseIdx.map((i) => inputs[i].answer),
+      crossings: g.crossings,
+      trials
+    };
+  }
+  function parseList(text, answerFirst = true) {
+    const items = [];
+    const errors = [];
+    text.split("\n").forEach((raw, i) => {
+      const line = raw.trim();
+      if (!line) return;
+      let m = null;
+      for (const sep of [/=/, /\t/, /;/, /\s[–-]\s/, /:(?!\s*\S+\s*[=;\t])/]) {
+        m = new RegExp(`^(.*?)\\s*(?:${sep.source})\\s*(.*)$`).exec(line);
+        if (m && m[1].trim() && m[2].trim()) break;
+        m = null;
+      }
+      if (!m) {
+        errors.push(i + 1);
+        return;
+      }
+      let [a, b] = [m[1].trim(), m[2].trim()];
+      if (!answerFirst) [a, b] = [b, a];
+      if (/\s/.test(a) && !/\s/.test(b)) [a, b] = [b, a];
+      if (normalizeInput(a).length < 2) {
+        errors.push(i + 1);
+        return;
+      }
+      items.push({ answer: a, clue: b });
+    });
+    return { items, errors };
+  }
+
   // src/core/pdfwriter.ts
   var MM = 72 / 25.4;
   var A4 = { w: 210, h: 297 };
@@ -2190,6 +2394,7 @@ ${xref}
   // src/ui/editor.ts
   var DEFAULT_ROWS = 20;
   var DEFAULT_COLS = 15;
+  var DEFAULT_MODE = "free";
   var ZOOM_MIN = 0.25;
   var ZOOM_MAX = 5;
   var LETTER_HINT = "Buchstaben tippen \xB7 Leertaste/Tab: Feld \xFCberspringen \xB7 Shift+Tab: zur\xFCck \xB7 Enter: fertig \xB7 Esc: Wort verwerfen";
@@ -2212,6 +2417,7 @@ ${xref}
       /** Modus „Felder wählen“ fürs Lösungswort */
       this.solPicking = false;
       this.solCandidates = [];
+      this.genUsed = false;
       this.cursor = null;
       this.entry = null;
       this.drag = null;
@@ -2267,7 +2473,7 @@ ${xref}
         w.text = text;
         this.changed();
       };
-      this.p = loadPuzzle() ?? newPuzzle(DEFAULT_ROWS, DEFAULT_COLS);
+      this.p = loadPuzzle() ?? newPuzzle(DEFAULT_ROWS, DEFAULT_COLS, DEFAULT_MODE);
       this.settings = loadSettings();
       this.el.svg.insertAdjacentHTML("afterbegin", gridPatternDefs());
       this.panel = new Panel(el.panel, this);
@@ -2899,10 +3105,8 @@ ${xref}
         if (d.shape) {
           d.merge = placeWithMerge(this.p, d.shape, { frameUnlocked: this.frameUnlocked });
           d.result = { ok: d.merge.ok, reason: d.merge.reason, badCells: d.merge.badCells };
-          const onForced = wordCells(d.shape).filter((c) => this.forced.some((f) => f.hard && f.r === c.r && f.c === c.c));
-          if (d.result.ok && onForced.length) {
-            d.result = { ok: false, reason: "Hier muss ein Fragek\xE4stchen hin (dunkles Feld mit ?)", badCells: onForced };
-          }
+          const onForced = wordCells(d.shape).some((c) => this.forced.some((f) => f.r === c.r && f.c === c.c));
+          if (d.result.ok && onForced) d.result = { ...d.result, reason: "Hinweis: l\xE4uft \xFCber ein Feld mit \u201E?\u201C (dort geh\xF6rt eigentlich eine Frage hin)" };
         } else {
           d.merge = void 0;
           d.result = { ok: false, reason: "Vom + aus nach hinten (gerade) oder eine Spalte/Zeile daneben ziehen", badCells: [] };
@@ -3040,7 +3244,8 @@ ${xref}
     showDragStatus(r) {
       const m = this.drag?.kind === "create" || this.drag?.kind === "length" ? this.drag.merge : void 0;
       const what = this.drag?.kind === "length" ? "L\xE4nge \xE4ndern" : "Wort anlegen";
-      if (r.ok && m?.extended.length) this.showHint(`Loslassen: ${what} \u2013 das angrenzende Wort w\xE4chst mit (gestrichelt)`, true);
+      if (r.ok && r.reason) this.showHint(`Loslassen: ${what} \xB7 ${r.reason}`, true);
+      else if (r.ok && m?.extended.length) this.showHint(`Loslassen: ${what} \u2013 das angrenzende Wort w\xE4chst mit (gestrichelt)`, true);
       else if (r.ok) this.showHint(`Loslassen: ${what}`, true);
       else {
         this.el.status.textContent = r.reason ?? "Nicht m\xF6glich";
@@ -3084,7 +3289,7 @@ ${xref}
       const fc = this.forced.find((f) => f.r === cell.r && f.c === cell.c);
       if (fc) {
         this.showHint(
-          fc.hard ? "Pflicht-Fragek\xE4stchen: hier kann kein Buchstabe stehen \u2013 von hier aus ziehen, um die Frage anzulegen" : "Hier geh\xF6rt ein Fragek\xE4stchen hin \u2013 au\xDFer du verl\xE4ngerst das angrenzende Wort (Anfasser am Wortende); es w\xE4chst dann mit"
+          fc.hard ? "Hier geh\xF6rt eine Frage hin, sonst bekommt eine Buchstabenreihe keine \u2013 von hier aus ziehen, um sie anzulegen" : "Hier geh\xF6rt ein Fragek\xE4stchen hin \u2013 au\xDFer du verl\xE4ngerst das angrenzende Wort (Anfasser am Wortende); es w\xE4chst dann mit"
         );
         this.forcedHover = true;
       } else if (this.forcedHover) {
@@ -3802,6 +4007,9 @@ ${xref}
         case "pdf":
           this.openPdfDialog();
           break;
+        case "generator":
+          this.openGenerator();
+          break;
         case "save":
           downloadPuzzle(this.p);
           this.flash("R\xE4tsel als Datei gespeichert");
@@ -3872,7 +4080,7 @@ ${xref}
       d.querySelector("#size-title").textContent = mode === "new" ? "Neues R\xE4tsel" : "Rahmengr\xF6\xDFe \xE4ndern";
       const modePick = d.querySelector(".mode-pick");
       modePick.hidden = mode !== "new";
-      d.querySelector(`input[name="kind"][value="${this.p.mode}"]`).checked = true;
+      d.querySelector(`input[name="kind"][value="${mode === "new" ? DEFAULT_MODE : this.p.mode}"]`).checked = true;
       d.querySelector("#size-note").textContent = mode === "new" ? "Das aktuelle R\xE4tsel wird ersetzt. R\xFCckg\xE4ngig ist m\xF6glich, sicherer ist vorher \u201ESpeichern\u201C." : this.p.mode === "rect" ? "Der Rahmen w\xE4chst nach rechts und unten. Kleiner als der Inhalt geht nicht." : "Der Rahmen dient nur zur Orientierung.";
       cols.value = String(mode === "new" ? DEFAULT_COLS : this.p.frame.cols);
       rows.value = String(mode === "new" ? DEFAULT_ROWS : this.p.frame.rows);
@@ -3897,6 +4105,59 @@ ${xref}
       };
       d.showModal();
       cols.select();
+    }
+    /** Generator: Liste „Antwort = Frage“ → freies Rätsel. Die Liste bleibt gespeichert (Neu würfeln). */
+    openGenerator() {
+      if (this.entry || this.clueOpen) this.finishEntry();
+      const d = document.querySelector("#gen-dialog");
+      const ta = d.querySelector("#gen-text");
+      const prev = d.querySelector("#gen-preview");
+      const info = d.querySelector("#gen-info");
+      const ok = d.querySelector("#gen-ok");
+      const orderEls = d.querySelectorAll('input[name="gen-order"]');
+      try {
+        const saved = JSON.parse(localStorage.getItem("kwr.generator.v1") ?? "{}");
+        if (saved.text && !ta.value) ta.value = saved.text;
+        if (saved.order) orderEls.forEach((r) => r.checked = r.value === saved.order);
+      } catch {
+      }
+      const answerFirst = () => d.querySelector('input[name="gen-order"]:checked').value === "answer";
+      const esc2 = (t) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+      const update = () => {
+        const { items, errors } = parseList(ta.value, answerFirst());
+        prev.innerHTML = items.map((it) => `<div><b>${esc2(normalizeInput(it.answer))}</b><span>${esc2(it.clue)}</span></div>`).join("") + errors.map((n2) => `<div class="err">Zeile ${n2}: nicht erkannt (Antwort = Frage)</div>`).join("");
+        info.textContent = items.length ? `${items.length} ${items.length === 1 ? "Wort" : "W\xF6rter"} \u2013 das aktuelle R\xE4tsel wird ersetzt (R\xFCckg\xE4ngig m\xF6glich). Nochmal erzeugen ergibt eine andere Anordnung.` : "";
+        ok.disabled = items.length < 2;
+        ok.textContent = this.genUsed ? "Neu erzeugen" : "R\xE4tsel erzeugen";
+      };
+      ta.oninput = update;
+      orderEls.forEach((r) => r.onchange = update);
+      update();
+      d.returnValue = "";
+      d.onclose = () => {
+        try {
+          localStorage.setItem("kwr.generator.v1", JSON.stringify({ text: ta.value, order: answerFirst() ? "answer" : "clue" }));
+        } catch {
+        }
+        if (d.returnValue !== "ok") return;
+        const { items } = parseList(ta.value, answerFirst());
+        this.flash("R\xE4tsel wird erzeugt \u2026");
+        setTimeout(() => {
+          const res = generate(items, 1500);
+          if (!res) return;
+          this.history.record(this.p);
+          this.p = res.puzzle;
+          this.setSingle(null);
+          this.cursor = null;
+          this.genUsed = true;
+          this.changed();
+          this.fitView();
+          const loose = res.loose.length ? ` \xB7 nicht verbunden: ${res.loose.join(", ")}` : "";
+          this.flash(`${res.connected} von ${items.length} W\xF6rtern verbunden, ${res.crossings} Kreuzungen${loose} \u2013 \u201EGenerator\u201C \u2192 \u201ENeu erzeugen\u201C f\xFCr eine andere Anordnung`, 9e3);
+        }, 30);
+      };
+      d.showModal();
+      ta.focus();
     }
     openPdfDialog() {
       if (this.entry || this.clueOpen) this.finishEntry();
