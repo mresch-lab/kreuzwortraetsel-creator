@@ -33,19 +33,45 @@ interface Segment {
   soft: boolean;
 }
 
-function segments(word: string): Segment[] {
+/** Automatische Silbentrennung (wird von außen gesetzt, sobald die Muster geladen sind). */
+let hyphenate: ((word: string) => string[]) | null = null;
+export function setHyphenator(fn: ((word: string) => string[]) | null): void {
+  hyphenate = fn;
+}
+
+function segments(word: string, useAuto = true): Segment[] {
   const out: Segment[] = [];
   let cur = '';
+  // Eigene Trennstellen („|“) haben Vorrang; sonst automatische Silbentrennung
+  const auto = useAuto && !word.includes('|') && hyphenate;
+  const pushAuto = (piece: string, endsWithHyphen: boolean) => {
+    const letters = endsWithHyphen ? piece.slice(0, -1) : piece;
+    const m = /^([^A-Za-zÄÖÜäöüß]*)([A-Za-zÄÖÜäöüß]+)([^A-Za-zÄÖÜäöüß]*)$/.exec(letters);
+    if (!auto || !m || m[2].length < 5) {
+      out.push({ text: piece, soft: false });
+      return;
+    }
+    const syl = hyphenate!(m[2]);
+    syl.forEach((s, i) => {
+      const first = i === 0 ? m[1] : '';
+      const last = i === syl.length - 1;
+      out.push({ text: first + s + (last ? m[3] + (endsWithHyphen ? '-' : '') : ''), soft: !last });
+    });
+  };
   for (const ch of word) {
     if (ch === '|') {
       if (cur) out.push({ text: cur, soft: true });
       cur = '';
     } else if (ch === '-') {
-      out.push({ text: cur + '-', soft: false });
+      if (auto) pushAuto(cur + '-', true);
+      else out.push({ text: cur + '-', soft: false });
       cur = '';
     } else cur += ch;
   }
-  if (cur) out.push({ text: cur, soft: false });
+  if (cur) {
+    if (auto) pushAuto(cur, false);
+    else out.push({ text: cur, soft: false });
+  }
   // letztes Segment hat keine Trennstelle mehr
   if (out.length) out[out.length - 1] = { ...out[out.length - 1], soft: false };
   return out;
@@ -58,7 +84,7 @@ export function plainText(raw: string): string {
   return raw.replace(/\|/g, '');
 }
 
-function layout(raw: string, width: number, size: number, measure: Measure): { lines: string[]; forced: boolean } {
+function layout(raw: string, width: number, size: number, measure: Measure, useAuto = true): { lines: string[]; forced: boolean } {
   const lines: string[] = [];
   let forced = false;
   const fits = (t: string) => measure(t, size) <= width + 0.01;
@@ -67,7 +93,7 @@ function layout(raw: string, width: number, size: number, measure: Measure): { l
     const words = para.split(/\s+/).filter(Boolean);
     let line = '';
     for (const word of words) {
-      let segs = segments(word);
+      let segs = segments(word, useAuto);
       const whole = join(segs);
       const candidate = line ? `${line} ${whole}` : whole;
       if (fits(candidate)) {
@@ -128,15 +154,24 @@ function layout(raw: string, width: number, size: number, measure: Measure): { l
   return { lines, forced };
 }
 
+/** Bis zu diesem Anteil der Maximalgröße wird lieber verkleinert als automatisch getrennt. */
+const SHRINK_BEFORE_HYPHEN = 0.8;
+
 export function fitText(raw: string, width: number, height: number, measure: Measure, opts: FitOptions = DEFAULT_FIT): FitResult {
   if (!raw.trim()) return { lines: [], size: opts.maxSize, overflow: false };
+  const fits = (lines: string[], size: number) => lines.length * size * opts.lineHeight <= height + 0.01;
+  // 1. Durchgang: ohne automatische Silbentrennung, nur leicht verkleinern („Ansprache“ statt „Anspra-che“)
+  const floor = Math.max(opts.minSize, opts.maxSize * SHRINK_BEFORE_HYPHEN);
+  for (let size = opts.maxSize; size >= floor - 1e-9; size -= opts.step) {
+    const { lines, forced } = layout(raw, width, size, measure, false);
+    if (!forced && fits(lines, size)) return { lines, size, overflow: false };
+  }
+  // 2. Durchgang: mit Silbentrennung, bis zur Mindestgröße
   for (let size = opts.maxSize; size >= opts.minSize - 1e-9; size -= opts.step) {
     const { lines, forced } = layout(raw, width, size, measure);
-    if (!forced && lines.length * size * opts.lineHeight <= height + 0.01) {
-      return { lines, size, overflow: false };
-    }
+    if (!forced && fits(lines, size)) return { lines, size, overflow: false };
   }
   const size = opts.minSize;
   const { lines } = layout(raw, width, size, measure);
-  return { lines, size, overflow: lines.length * size * opts.lineHeight > height + 0.01 };
+  return { lines, size, overflow: !fits(lines, size) };
 }

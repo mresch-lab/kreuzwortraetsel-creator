@@ -86,6 +86,10 @@
   function minFrame(p) {
     let rows = 1;
     let cols = 1;
+    for (const c of solutionRowCells(p)) {
+      rows = Math.max(rows, c.r + 1);
+      cols = Math.max(cols, c.c + 1);
+    }
     for (const w of p.words) {
       for (const c of [w.clue, ...wordCells(w)]) {
         rows = Math.max(rows, c.r + 1);
@@ -107,6 +111,10 @@
       letters[key(r + dr, c + dc)] = v;
     }
     p.letters = letters;
+    if (p.solution) {
+      p.solution.cells = p.solution.cells.map((c) => ({ r: c.r + dr, c: c.c + dc }));
+      if (p.solution.inline) p.solution.inline = { r: p.solution.inline.r + dr, c: p.solution.inline.c + dc };
+    }
   }
   function checkPlacement(p, cand, opts = {}) {
     const bad = [];
@@ -125,6 +133,10 @@
     const cells = wordCells(cand);
     const clueK = posKey(cand.clue);
     if (cand.length < 2) fail("Ein Wort braucht mindestens 2 Buchstaben", ...cells);
+    const solRow = new Set(solutionRowCells(p).map(posKey));
+    if (solRow.size) {
+      for (const pos of [cand.clue, ...cells]) if (solRow.has(posKey(pos))) fail("Hier liegt die L\xF6sungsreihe", pos);
+    }
     if (p.mode === "rect" && !opts.frameUnlocked) {
       for (const pos of [cand.clue, ...cells]) {
         if (pos.r < 0 || pos.c < 0) fail(FRAME_FIXED_MSG, pos);
@@ -214,6 +226,21 @@
     for (const k of Object.keys(p.letters)) {
       if (!covered.has(k) || !p.letters[k]) delete p.letters[k];
     }
+    if (p.solution) p.solution.cells = p.solution.cells.filter((c) => covered.has(posKey(c)));
+  }
+  function solutionLength(s) {
+    return s ? Math.max(s.cells.length, s.target?.length ?? 0) : 0;
+  }
+  function solutionRowCells(p) {
+    const s = p.solution;
+    if (!s || s.display !== "inline" || !s.inline) return [];
+    const n2 = solutionLength(s);
+    return Array.from({ length: n2 + 1 }, (_, i) => ({ r: s.inline.r, c: s.inline.c + i }));
+  }
+  function solutionLetters(p) {
+    const s = p.solution;
+    if (!s) return [];
+    return Array.from({ length: solutionLength(s) }, (_, i) => s.cells[i] ? getLetter(p, s.cells[i]) : "");
   }
   function removeWord(p, id) {
     p.words = p.words.filter((w) => w.id !== id);
@@ -349,6 +376,7 @@
   }
   function frameStats(p) {
     const idx = buildIndex(p);
+    const solRow = new Set(solutionRowCells(p).map(posKey));
     const holes = [];
     let filled = 0;
     let letters = 0;
@@ -358,7 +386,7 @@
         const info = idx.get(key(r, c));
         const isClue = !!info?.clueWords.length;
         const n2 = info?.letterWords.length ?? 0;
-        if (isClue || n2) filled++;
+        if (isClue || n2 || solRow.has(key(r, c))) filled++;
         else holes.push({ r, c });
         if (n2) letters++;
         if (n2 >= 2) checked++;
@@ -397,10 +425,12 @@
     const idx = buildIndex(p);
     const isLetter = (r, c) => (idx.get(key(r, c))?.letterWords.length ?? 0) > 0;
     const out = [];
+    const solRow = new Set(solutionRowCells(p).map(posKey));
     for (let r = 0; r < p.frame.rows; r++) {
       for (let c = 0; c < p.frame.cols; c++) {
         const info = idx.get(key(r, c));
         if (info && (info.clueWords.length || info.letterWords.length)) continue;
+        if (solRow.has(key(r, c))) continue;
         if (forcedAt(p, idx, isLetter, { r, c })) out.push({ r, c });
       }
     }
@@ -507,19 +537,42 @@
 
   // src/core/textfit.ts
   var DEFAULT_FIT = { maxSize: 9, minSize: 5.5, step: 0.25, lineHeight: 1.08 };
-  function segments(word) {
+  var hyphenate = null;
+  function setHyphenator(fn) {
+    hyphenate = fn;
+  }
+  function segments(word, useAuto = true) {
     const out = [];
     let cur = "";
+    const auto = useAuto && !word.includes("|") && hyphenate;
+    const pushAuto = (piece, endsWithHyphen) => {
+      const letters = endsWithHyphen ? piece.slice(0, -1) : piece;
+      const m = /^([^A-Za-zÄÖÜäöüß]*)([A-Za-zÄÖÜäöüß]+)([^A-Za-zÄÖÜäöüß]*)$/.exec(letters);
+      if (!auto || !m || m[2].length < 5) {
+        out.push({ text: piece, soft: false });
+        return;
+      }
+      const syl = hyphenate(m[2]);
+      syl.forEach((s, i) => {
+        const first = i === 0 ? m[1] : "";
+        const last = i === syl.length - 1;
+        out.push({ text: first + s + (last ? m[3] + (endsWithHyphen ? "-" : "") : ""), soft: !last });
+      });
+    };
     for (const ch of word) {
       if (ch === "|") {
         if (cur) out.push({ text: cur, soft: true });
         cur = "";
       } else if (ch === "-") {
-        out.push({ text: cur + "-", soft: false });
+        if (auto) pushAuto(cur + "-", true);
+        else out.push({ text: cur + "-", soft: false });
         cur = "";
       } else cur += ch;
     }
-    if (cur) out.push({ text: cur, soft: false });
+    if (cur) {
+      if (auto) pushAuto(cur, false);
+      else out.push({ text: cur, soft: false });
+    }
     if (out.length) out[out.length - 1] = { ...out[out.length - 1], soft: false };
     return out;
   }
@@ -527,7 +580,7 @@
   function plainText(raw) {
     return raw.replace(/\|/g, "");
   }
-  function layout(raw, width, size, measure2) {
+  function layout(raw, width, size, measure2, useAuto = true) {
     const lines = [];
     let forced = false;
     const fits = (t) => measure2(t, size) <= width + 0.01;
@@ -535,7 +588,7 @@
       const words = para.split(/\s+/).filter(Boolean);
       let line = "";
       for (const word of words) {
-        let segs = segments(word);
+        let segs = segments(word, useAuto);
         const whole = join(segs);
         const candidate = line ? `${line} ${whole}` : whole;
         if (fits(candidate)) {
@@ -591,18 +644,104 @@
     while (lines.length && lines[lines.length - 1] === "") lines.pop();
     return { lines, forced };
   }
+  var SHRINK_BEFORE_HYPHEN = 0.8;
   function fitText(raw, width, height, measure2, opts = DEFAULT_FIT) {
     if (!raw.trim()) return { lines: [], size: opts.maxSize, overflow: false };
+    const fits = (lines2, size2) => lines2.length * size2 * opts.lineHeight <= height + 0.01;
+    const floor = Math.max(opts.minSize, opts.maxSize * SHRINK_BEFORE_HYPHEN);
+    for (let size2 = opts.maxSize; size2 >= floor - 1e-9; size2 -= opts.step) {
+      const { lines: lines2, forced } = layout(raw, width, size2, measure2, false);
+      if (!forced && fits(lines2, size2)) return { lines: lines2, size: size2, overflow: false };
+    }
     for (let size2 = opts.maxSize; size2 >= opts.minSize - 1e-9; size2 -= opts.step) {
       const { lines: lines2, forced } = layout(raw, width, size2, measure2);
-      if (!forced && lines2.length * size2 * opts.lineHeight <= height + 0.01) {
-        return { lines: lines2, size: size2, overflow: false };
-      }
+      if (!forced && fits(lines2, size2)) return { lines: lines2, size: size2, overflow: false };
     }
     const size = opts.minSize;
     const { lines } = layout(raw, width, size, measure2);
-    return { lines, size, overflow: lines.length * size * opts.lineHeight > height + 0.01 };
+    return { lines, size, overflow: !fits(lines, size) };
   }
+
+  // src/core/hyphen.ts
+  var Patterns = class {
+    constructor(raw) {
+      this.map = /* @__PURE__ */ new Map();
+      this.maxLen = 0;
+      for (const pat of raw.split(" ")) {
+        if (!pat) continue;
+        const letters = pat.replace(/[0-9]/g, "");
+        const digits = new Array(letters.length + 1).fill(0);
+        let i = 0;
+        for (const ch of pat) {
+          if (ch >= "0" && ch <= "9") digits[i] = +ch;
+          else i++;
+        }
+        this.map.set(letters, digits);
+        this.maxLen = Math.max(this.maxLen, letters.length);
+      }
+    }
+    /** Muster, das genau dieses Wort beschreibt (für die Wortfugen-Liste). */
+    exact(word) {
+      return this.map.get(word);
+    }
+    /** Trennwerte zwischen den Buchstaben (Index i = vor Buchstabe i). */
+    values(word) {
+      const w = `.${word}.`;
+      const v = new Array(w.length + 1).fill(0);
+      for (let i = 0; i < w.length; i++) {
+        for (let j = i + 1; j <= Math.min(w.length, i + this.maxLen); j++) {
+          const d = this.map.get(w.slice(i, j));
+          if (d) for (let k = 0; k < d.length; k++) v[i + k] = Math.max(v[i + k], d[k]);
+        }
+      }
+      return v.slice(1, word.length + 2);
+    }
+  };
+  var Hyphenator = class {
+    constructor(data, minLeft = 2, minRight = 2) {
+      this.minLeft = minLeft;
+      this.minRight = minRight;
+      this.cache = /* @__PURE__ */ new Map();
+      this.compound = new Patterns(data.compound);
+      this.syllable = new Patterns(data.syllable);
+    }
+    /** Wort in Silben zerlegen, z. B. „Sanitäreinrichtung“ → [Sa, ni, tär, ein, rich, tung]. */
+    split(word) {
+      let r = this.cache.get(word);
+      if (r) return r;
+      const lower = word.toLowerCase();
+      const parts = [];
+      const exact = this.compound.exact(lower);
+      const cv = exact ?? this.compound.values(lower);
+      const minPart = exact ? 2 : 4;
+      let start = 0;
+      for (let k = minPart; k <= lower.length - minPart; k++) {
+        if ((cv[k] ?? 0) % 2 === 1 && k - start >= minPart) {
+          parts.push([start, k]);
+          start = k;
+        }
+      }
+      parts.push([start, lower.length]);
+      const cuts = /* @__PURE__ */ new Set();
+      for (const [a, b] of parts) {
+        if (a > 0) cuts.add(a);
+        const sub = lower.slice(a, b);
+        const sv = this.syllable.values(sub);
+        for (let k = this.minLeft; k <= sub.length - this.minRight; k++) if (sv[k] % 2 === 1) cuts.add(a + k);
+      }
+      const sorted = [...cuts].filter((k) => k >= this.minLeft && k <= word.length - this.minRight).sort((x, y) => x - y);
+      r = [];
+      let p = 0;
+      for (const k of sorted) {
+        r.push(word.slice(p, k));
+        p = k;
+      }
+      r.push(word.slice(p));
+      if (this.cache.size > 2e4) this.cache.clear();
+      this.cache.set(word, r);
+      return r;
+    }
+  };
 
   // src/ui/layout.ts
   var CELL = 40;
@@ -669,6 +808,85 @@
     if (!isComplete(p, w)) out.push("incomplete");
     return out;
   }
+  var SOL = {
+    cx: 20,
+    cy: 19.5,
+    r: 16,
+    /** Lücke im Kreis zwischen diesen Winkeln (Grad, 0 = rechts, im Uhrzeigersinn) */
+    gapFrom: 14,
+    gapTo: 76,
+    stroke: 1.4,
+    numX: 32.2,
+    numY: 36.6,
+    // Grundlinie der Zahl
+    numSize: 10.5,
+    /** Nummer in den Kästchen der Lösungszeile (links oben) */
+    boxNumX: 3.5,
+    boxNumY: 11,
+    boxNumSize: 9.5,
+    /** Breite der Beschriftung vor der Lösungszeile unter dem Rätsel */
+    labelWidth: 120
+  };
+  var SOL_COLORS = [
+    { name: "keine", value: null },
+    { name: "Orange", value: "#f0a04b" },
+    { name: "Gelb", value: "#f6d55c" },
+    { name: "Hellblau", value: "#9fd3f0" },
+    { name: "Gr\xFCn", value: "#a8d98a" },
+    { name: "Grau", value: "#c9ced6" }
+  ];
+  function solArcPoints(x, y) {
+    const pt = (deg) => {
+      const a = deg * Math.PI / 180;
+      return [x + SOL.cx + SOL.r * Math.cos(a), y + SOL.cy + SOL.r * Math.sin(a)];
+    };
+    return { start: pt(SOL.gapTo), end: pt(SOL.gapFrom + 360) };
+  }
+  function solutionRowLayout(p, left, bottom) {
+    const s = p.solution;
+    if (!s || s.display === "none") return null;
+    const n2 = solutionLength(s);
+    if (!n2) return null;
+    const letters = solutionLetters(p);
+    const target = s.target ?? "";
+    const mk = (x, y, i) => ({
+      x,
+      y,
+      n: i + 1,
+      letter: letters[i] ?? "",
+      hint: !letters[i] && target[i] ? target[i] : ""
+    });
+    if (s.display === "inline") {
+      if (!s.inline) return null;
+      const x0 = s.inline.c * CELL;
+      const y02 = s.inline.r * CELL;
+      return {
+        label: { x: x0, y: y02, w: CELL, h: CELL, text: s.label, inline: true },
+        boxes: Array.from({ length: n2 }, (_, i) => mk(x0 + (i + 1) * CELL, y02, i))
+      };
+    }
+    const y0 = bottom + CELL * 0.6;
+    const lw = s.label.trim() ? SOL.labelWidth : 0;
+    return {
+      label: lw ? { x: left, y: y0, w: lw, h: CELL, text: s.label, inline: false } : null,
+      boxes: Array.from({ length: n2 }, (_, i) => mk(left + lw + i * CELL, y0, i))
+    };
+  }
+  function loadHyphenation(onReady) {
+    const w = window;
+    const init = () => {
+      if (!w.KWR_HYPHEN) return;
+      const h = new Hyphenator(w.KWR_HYPHEN);
+      setHyphenator((word) => h.split(word));
+      fitCache.clear();
+      onReady();
+    };
+    if (w.KWR_HYPHEN) return init();
+    const s = document.createElement("script");
+    s.src = "data/trennung.js";
+    s.onload = init;
+    document.head.appendChild(s);
+  }
 
   // src/ui/render.ts
   var COLOR = {
@@ -716,6 +934,8 @@
       const [r, c] = k.split(",").map(Number);
       out.push(rect(r, c, `fill="#fff" stroke="${COLOR.ink}" stroke-width="1"`));
     }
+    const sol = p.solution;
+    if (sol?.color) for (const c of sol.cells) out.push(rect(c.r, c.c, `fill="${sol.color}" stroke="${COLOR.ink}" stroke-width="1"`));
     for (const k of inp.fixedKeys) {
       const [r, c] = k.split(",").map(Number);
       out.push(rect(r, c, `fill="${COLOR.fixed}"`));
@@ -734,6 +954,11 @@
         `<text x="${c * CELL + CELL / 2}" y="${r * CELL + CELL / 2 + LETTER_BASELINE}" class="letter" font-family="${esc(LETTER_FONT)}" font-size="${LETTER_SIZE}" font-weight="600" text-anchor="middle" fill="${COLOR.letter}">${esc(ch)}</text>`
       );
     }
+    if (sol) sol.cells.forEach((c, i) => out.push(solutionMark(c.c * CELL, c.r * CELL, i + 1)));
+    for (const c of inp.solCandidates) {
+      out.push(`<circle cx="${c.c * CELL + SOL.cx}" cy="${c.r * CELL + SOL.cy}" r="${SOL.r}" fill="none" stroke="${COLOR.accent}" stroke-width="2" stroke-dasharray="4 3"/>`);
+    }
+    out.push(renderSolutionRow(p));
     for (const g of inp.ghost) {
       out.push(
         `<text x="${g.pos.c * CELL + CELL / 2}" y="${g.pos.r * CELL + CELL / 2 + LETTER_BASELINE}" font-family="${esc(LETTER_FONT)}" font-size="${LETTER_SIZE}" font-weight="600" text-anchor="middle" fill="#9aa3b2">${esc(g.ch)}</text>`
@@ -758,7 +983,7 @@
     }
     out.push(renderFrame(p, inp));
     for (const pr of inp.proposals) out.push(renderProposal(pr));
-    for (const b2 of inp.moveBad) {
+    for (const b2 of [...inp.moveBad, ...inp.moveBadExtra]) {
       out.push(`<rect x="${b2.c * CELL + 1.5}" y="${b2.r * CELL + 1.5}" width="${CELL - 3}" height="${CELL - 3}" fill="${COLOR.warnSoft}" stroke="${COLOR.warn}" stroke-width="2.5" rx="2"/>`);
     }
     for (const k of inp.conflicts) {
@@ -779,6 +1004,45 @@
         `<circle class="len-handle" cx="${h.x}" cy="${h.y}" r="6" fill="#fff" stroke="${COLOR.accent}" stroke-width="2.5"/>`
       );
     }
+    return out.join("");
+  }
+  function solutionMark(x, y, n2) {
+    const { start, end } = solArcPoints(x, y);
+    return `<path d="M ${start[0]} ${start[1]} A ${SOL.r} ${SOL.r} 0 1 1 ${end[0]} ${end[1]}" fill="none" stroke="${COLOR.ink}" stroke-width="${SOL.stroke}" pointer-events="none"/><text x="${x + SOL.numX}" y="${y + SOL.numY}" font-family="${esc(LETTER_FONT)}" font-size="${SOL.numSize}" font-weight="700" text-anchor="middle" fill="${COLOR.ink}" pointer-events="none">${n2}</text>`;
+  }
+  function renderSolutionRow(p) {
+    const b = wordBounds(p);
+    const rectMode = p.mode === "rect" || !b;
+    const left = rectMode ? 0 : b.minC * CELL;
+    const bottom = rectMode ? p.frame.rows * CELL : (b.maxR + 1) * CELL;
+    const row = solutionRowLayout(p, left, bottom);
+    if (!row) return "";
+    const color = p.solution?.color ?? null;
+    const out = ['<g class="sol-row">'];
+    if (row.label) {
+      const l = row.label;
+      if (l.inline) {
+        out.push(`<rect x="${l.x}" y="${l.y}" width="${l.w}" height="${l.h}" fill="${color ?? "#e4e7ec"}" stroke="${COLOR.ink}" stroke-width="1"/>`);
+        const fit = fitClue(l.text, false);
+        const lh = fit.size * 1.08;
+        const box = clueTextBox(false, 0);
+        const top = l.y + box.y + (box.h - Math.min(fit.lines.length * lh, box.h)) / 2 + fit.size * 0.86;
+        fit.lines.forEach(
+          (line, j) => out.push(`<text x="${l.x + 3}" y="${top + j * lh}" font-family="${esc(CLUE_FONT)}" font-weight="${CLUE_WEIGHT}" font-stretch="condensed" font-size="${fit.size}" fill="${COLOR.ink}">${esc(plainText(line))}</text>`)
+        );
+      } else {
+        out.push(`<text x="${l.x + l.w - 8}" y="${l.y + CELL / 2 + 5}" font-family="${esc(LETTER_FONT)}" font-size="14" font-weight="700" text-anchor="end" fill="${COLOR.ink}">${esc(l.text)}</text>`);
+      }
+    }
+    for (const bx of row.boxes) {
+      out.push(`<rect x="${bx.x}" y="${bx.y}" width="${CELL}" height="${CELL}" fill="${color ?? "#ffffff"}" stroke="${COLOR.ink}" stroke-width="1"/>`);
+      out.push(`<text x="${bx.x + SOL.boxNumX}" y="${bx.y + SOL.boxNumY}" font-family="${esc(LETTER_FONT)}" font-size="${SOL.boxNumSize}" font-weight="700" fill="${COLOR.ink}">${bx.n}</text>`);
+      const ch = bx.letter || bx.hint;
+      if (ch) {
+        out.push(`<text x="${bx.x + CELL / 2}" y="${bx.y + CELL / 2 + LETTER_BASELINE}" font-family="${esc(LETTER_FONT)}" font-size="${LETTER_SIZE}" font-weight="600" text-anchor="middle" fill="${bx.letter ? COLOR.letter : "#b4bac4"}">${esc(ch)}</text>`);
+      }
+    }
+    out.push("</g>");
     return out.join("");
   }
   function frameHandles(f, unlocked) {
@@ -1140,6 +1404,10 @@
       }
       return { items, total };
     }
+    /** Eintrag zu einer Rätselform (häufigster), z. B. für die Kategorie. */
+    lookup(letters) {
+      return this.byLength.get(letters.length)?.find((e) => e.letters === letters);
+    }
     /** Gibt es mindestens ein Wort für das Muster? (schnell, für Längen-Vorschläge) */
     has(pattern, exclude) {
       return this.match(pattern, 0, exclude).total;
@@ -1246,6 +1514,211 @@
     return [...e.display].map((ch, i) => pattern[i] ? `<b>${ch}</b>` : ch).join("");
   }
 
+  // src/ui/solutionPanel.ts
+  var SolutionPanel = class {
+    constructor(root, host) {
+      this.root = root;
+      this.host = host;
+      this.q = (sel) => this.root.querySelector(sel);
+      this.textStarted = { target: false, label: false };
+      root.querySelectorAll(".ptab").forEach(
+        (b) => b.addEventListener("click", () => this.showTab(b.dataset.tab))
+      );
+      this.q("#sol-enabled").addEventListener(
+        "change",
+        (e) => host.enableSolution(e.target.checked)
+      );
+      const target = this.q("#sol-target");
+      target.addEventListener("focus", () => this.textStarted.target = false);
+      target.addEventListener("input", () => {
+        host.updateSolution((s) => {
+          const t = normalizeInput(target.value);
+          s.target = t || void 0;
+        }, !this.textStarted.target);
+        this.textStarted.target = true;
+      });
+      const label = this.q("#sol-label");
+      label.addEventListener("focus", () => this.textStarted.label = false);
+      label.addEventListener("input", () => {
+        host.updateSolution((s) => s.label = label.value, !this.textStarted.label);
+        this.textStarted.label = true;
+      });
+      for (const el of [target, label]) {
+        el.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === "Escape") el.blur();
+        });
+      }
+      this.q("#sol-pick").addEventListener("click", () => host.setPicking(!host.isPicking()));
+      root.querySelectorAll('input[name="sol-display"]').forEach(
+        (r) => r.addEventListener("change", () => host.updateSolution((s) => s.display = r.value))
+      );
+      const colors = this.q("#sol-colors");
+      colors.innerHTML = SOL_COLORS.map(
+        (c, i) => `<button data-i="${i}" title="${c.name}" class="${c.value ? "" : "none"}" style="${c.value ? `background:${c.value}` : ""}"></button>`
+      ).join("");
+      colors.addEventListener("click", (e) => {
+        const b = e.target.closest("button");
+        if (b) host.updateSolution((s) => s.color = SOL_COLORS[+b.dataset.i].value);
+      });
+      this.q("#sol-list").addEventListener("click", (e) => {
+        const t = e.target;
+        const li = t.closest("li");
+        if (!li) return;
+        const i = +li.dataset.i;
+        const act = t.closest("[data-act]")?.dataset.act;
+        if (act === "up" || act === "down") {
+          const j = act === "up" ? i - 1 : i + 1;
+          host.updateSolution((s) => {
+            if (j < 0 || j >= s.cells.length) return;
+            [s.cells[i], s.cells[j]] = [s.cells[j], s.cells[i]];
+          });
+        } else if (act === "remove") {
+          host.updateSolution((s) => s.cells.splice(i, 1));
+        } else {
+          const c = host.getPuzzle().solution?.cells[i];
+          if (c) host.jumpToCell(c);
+        }
+      });
+    }
+    showTab(tab) {
+      this.root.querySelectorAll(".ptab").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
+      this.q(".tab-clues").hidden = tab !== "clues";
+      this.q(".tab-solution").hidden = tab !== "solution";
+    }
+    update() {
+      const p = this.host.getPuzzle();
+      const s = p.solution;
+      this.q("#sol-enabled").checked = !!s;
+      this.q(".sol-body").hidden = !s;
+      if (!s) return;
+      const target = this.q("#sol-target");
+      if (document.activeElement !== target && normalizeInput(target.value) !== (s.target ?? "")) target.value = s.target ?? "";
+      const label = this.q("#sol-label");
+      if (document.activeElement !== label && label.value !== s.label) label.value = s.label;
+      this.root.querySelectorAll('input[name="sol-display"]').forEach((r) => r.checked = r.value === s.display);
+      this.root.querySelectorAll("#sol-colors button").forEach(
+        (b) => b.classList.toggle("on", SOL_COLORS[+b.dataset.i].value === s.color)
+      );
+      this.q("#sol-pick").classList.toggle("on", this.host.isPicking());
+      this.q("#sol-pick").textContent = this.host.isPicking() ? "Fertig" : "Felder w\xE4hlen";
+      const letters = solutionLetters(p);
+      const n2 = solutionLength(s);
+      this.q("#sol-word").innerHTML = Array.from({ length: n2 }, (_, i) => {
+        const l = letters[i];
+        const hint = !l && s.target?.[i];
+        return `<span class="${hint ? "hint" : ""}"><i>${i + 1}</i>${l || hint || ""}</span>`;
+      }).join("");
+      const next = this.host.nextNeeded();
+      const nextEl = this.q("#sol-next");
+      if (next) {
+        nextEl.innerHTML = next.candidates ? `N\xE4chster Buchstabe: <b>${next.letter}</b> (Nr. ${next.index + 1}) \u2013 ${next.candidates} passende ${next.candidates === 1 ? "Feld ist" : "Felder sind"} ${this.host.isPicking() ? "blau umkreist" : "verf\xFCgbar (\u201EFelder w\xE4hlen\u201C)"}` : `N\xE4chster Buchstabe: <b>${next.letter}</b> (Nr. ${next.index + 1}) \u2013 noch kein freies Feld mit diesem Buchstaben`;
+      } else if (s.target && s.cells.length >= s.target.length) {
+        const ok = letters.join("") === s.target;
+        nextEl.innerHTML = ok ? "\u2713 L\xF6sungswort vollst\xE4ndig" : "Die markierten Felder ergeben noch nicht das L\xF6sungswort";
+      } else {
+        nextEl.textContent = s.cells.length ? "" : "Felder w\xE4hlen: Klick auf Buchstabenfelder f\xFCgt sie der Reihe nach hinzu.";
+      }
+      this.q("#sol-list").innerHTML = s.cells.map(
+        (c, i) => `<li data-i="${i}">
+          <span class="num">${i + 1}</span>
+          <span class="let">${getLetter(p, c) || "\xB7"}</span>
+          <span class="pos">Zeile ${c.r + 1}, Spalte ${c.c + 1}</span>
+          <button data-act="up" title="nach vorne">\u2191</button>
+          <button data-act="down" title="nach hinten">\u2193</button>
+          <button data-act="remove" title="entfernen">\u2715</button>
+        </li>`
+      ).join("");
+    }
+  };
+
+  // src/ui/clueSuggest.ts
+  var MAX_OWN = 8;
+  var STORE_KEY = "kwr.clues.v1";
+  var CATEGORY_CLUES = {
+    Vorname: ["Vorname"],
+    Nachname: ["Familienname"],
+    Stadt: ["Stadt", "Stadt in \u2026"],
+    Gew\u00E4sser: ["Fluss", "Gew\xE4sser"],
+    Land: ["Staat", "Land"],
+    Gebiet: ["Region", "Landschaft"],
+    Gebirge: ["Gebirge"],
+    Gestalt: ["Gestalt", "Figur"],
+    Marke: ["Marke", "Firma"],
+    "Abk.": ["Abk.: \u2026"],
+    Ort: ["Ort", "Ort in \u2026"]
+  };
+  var ClueSuggestions = class {
+    constructor(onReady) {
+      this.onReady = onReady;
+      this.syn = null;
+      this.loading = false;
+      try {
+        this.own = JSON.parse(localStorage.getItem(STORE_KEY) ?? "{}");
+      } catch {
+        this.own = {};
+      }
+    }
+    load() {
+      if (this.syn || this.loading) return;
+      const parse = () => {
+        this.syn = /* @__PURE__ */ new Map();
+        for (const line of (window.KWR_SYNONYMS ?? "").split("\n")) {
+          const [k, v] = line.split("	");
+          if (k && v) this.syn.set(k, v.split("|"));
+        }
+        this.onReady();
+      };
+      if (window.KWR_SYNONYMS) return parse();
+      this.loading = true;
+      const s = document.createElement("script");
+      s.src = "data/synonyme.js";
+      s.onload = () => {
+        this.loading = false;
+        parse();
+      };
+      s.onerror = () => this.loading = false;
+      document.head.appendChild(s);
+    }
+    /** Vorschläge für ein (vollständiges) Lösungswort in Rätselform, z. B. „AERGER“. */
+    get(answer, category, current) {
+      this.load();
+      const out = [];
+      const seen = /* @__PURE__ */ new Set([current.trim().toLowerCase()]);
+      const add = (text, kind) => {
+        const k = text.toLowerCase();
+        if (!seen.has(k)) {
+          seen.add(k);
+          out.push({ text, kind });
+        }
+      };
+      for (const t of this.own[answer] ?? []) add(t, "own");
+      for (const t of category && CATEGORY_CLUES[category] || []) add(t, "cat");
+      for (const t of this.syn?.get(answer) ?? []) add(t, "syn");
+      return out;
+    }
+    get ready() {
+      return !!this.syn;
+    }
+    /** Eigene Fragen merken (aus fertigen Wörtern des Rätsels). */
+    remember(pairs) {
+      let changed = false;
+      for (const [answer, text] of pairs) {
+        const t = text.replace(/\|/g, "").replace(/\s+/g, " ").trim();
+        if (!t || answer.length < 2) continue;
+        const list = this.own[answer] ?? [];
+        if (list[0] === t) continue;
+        this.own[answer] = [t, ...list.filter((x) => x !== t)].slice(0, MAX_OWN);
+        changed = true;
+      }
+      if (changed) {
+        try {
+          localStorage.setItem(STORE_KEY, JSON.stringify(this.own));
+        } catch {
+        }
+      }
+    }
+  };
+
   // src/core/pdfwriter.ts
   var MM = 72 / 25.4;
   var A4 = { w: 210, h: 297 };
@@ -1298,6 +1771,35 @@
     }
     fillColor(gray) {
       this.ops.push(`${n(gray)} g`);
+      return this;
+    }
+    /** Füllfarbe als #rrggbb */
+    fillHex(hex) {
+      const v = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+      this.ops.push(`${v.map(n).join(" ")} rg`);
+      return this;
+    }
+    /** Kreisbogen (Mittelpunkt, Radius in mm; Winkel in Grad, 0 = rechts, im Uhrzeigersinn wie am Bildschirm) */
+    arc(cx, cy, r, fromDeg, toDeg) {
+      const segs = Math.max(1, Math.ceil(Math.abs(toDeg - fromDeg) / 90));
+      const step = (toDeg - fromDeg) / segs;
+      const pt = (deg) => {
+        const a = deg * Math.PI / 180;
+        return [cx + r * Math.cos(a), cy + r * Math.sin(a)];
+      };
+      const [sx, sy] = pt(fromDeg);
+      let path = `${this.x(sx)} ${this.y(sy)} m`;
+      for (let i = 0; i < segs; i++) {
+        const a0 = (fromDeg + i * step) * Math.PI / 180;
+        const a1 = (fromDeg + (i + 1) * step) * Math.PI / 180;
+        const k = 4 / 3 * Math.tan((a1 - a0) / 4);
+        const p0 = [cx + r * Math.cos(a0), cy + r * Math.sin(a0)];
+        const p3 = [cx + r * Math.cos(a1), cy + r * Math.sin(a1)];
+        const p1 = [p0[0] - k * r * Math.sin(a0), p0[1] + k * r * Math.cos(a0)];
+        const p2 = [p3[0] + k * r * Math.sin(a1), p3[1] - k * r * Math.cos(a1)];
+        path += ` ${this.x(p1[0])} ${this.y(p1[1])} ${this.x(p2[0])} ${this.y(p2[1])} ${this.x(p3[0])} ${this.y(p3[1])} c`;
+      }
+      this.ops.push(path + " S");
       return this;
     }
     strokeColor(gray) {
@@ -1416,13 +1918,23 @@ ${xref}
   function printArea(p) {
     const b = wordBounds(p);
     if (p.mode === "rect" || !b) return { minR: 0, minC: 0, rows: p.frame.rows, cols: p.frame.cols };
-    return { minR: b.minR, minC: b.minC, rows: b.maxR - b.minR + 1, cols: b.maxC - b.minC + 1 };
+    let { minR, minC, maxR, maxC } = b;
+    for (const c of solutionRowCells(p)) {
+      minR = Math.min(minR, c.r);
+      minC = Math.min(minC, c.c);
+      maxR = Math.max(maxR, c.r);
+      maxC = Math.max(maxC, c.c);
+    }
+    return { minR, minC, rows: maxR - minR + 1, cols: maxC - minC + 1 };
   }
   function maxFitMm(p, _withTitle = true) {
     const a = printArea(p);
     const w = A4.w - 2 * PDF.margin;
     const h = A4.h - 2 * PDF.margin - (PDF.titleGap + PDF.titleSize);
-    return Math.floor(Math.min(w / a.cols, h / a.rows) * 2) / 2;
+    const below = p.solution?.display === "below" && solutionLength(p.solution) > 0;
+    const rows = a.rows + (below ? 1.6 : 0);
+    const cols = below ? Math.max(a.cols, solutionLength(p.solution) + (p.solution.label.trim() ? SOL.labelWidth / CELL : 0)) : a.cols;
+    return Math.floor(Math.min(w / cols, h / rows) * 2) / 2;
   }
   function autoCellMm(p, withTitle) {
     return Math.min(PDF.maxCell, maxFitMm(p, withTitle));
@@ -1468,6 +1980,29 @@ ${xref}
         pg.fillColor(0).text(X(c * CELL + CELL / 2 - w / 2), Y(r * CELL + CELL / 2 + size * 0.36), ch, "bold", size * k);
       }
     }
+    const sol = p.solution;
+    if (sol) {
+      sol.cells.forEach((c, i) => {
+        const x = X(c.c * CELL);
+        const y = Y(c.r * CELL);
+        if (sol.color) {
+          pg.fillHex(sol.color).rect(x, y, cell, cell, "both");
+          const ch = p.letters[`${c.r},${c.c}`];
+          if (solution && ch) {
+            const size = PDF.letterSize;
+            const w = measureBold(ch, size);
+            pg.fillColor(0).text(X(c.c * CELL + CELL / 2 - w / 2), Y(c.r * CELL + CELL / 2 + size * 0.36), ch, "bold", size * k);
+          }
+        }
+        pg.strokeColor(0).lineWidth(SOL.stroke * k * 0.9);
+        pg.arc(x + SOL.cx * k, y + SOL.cy * k, SOL.r * k, SOL.gapTo, SOL.gapFrom + 360);
+        const num = String(i + 1);
+        const nw = measureBold(num, SOL.numSize);
+        pg.fillColor(0).text(x + (SOL.numX - nw / 2) * k, y + SOL.numY * k, num, "bold", SOL.numSize * k);
+      });
+      pg.lineWidth(PDF.gridLine).strokeColor(0);
+      drawSolutionRow(pg, p, a, X, Y, k, cell, solution);
+    }
     const done = /* @__PURE__ */ new Set();
     for (const w of p.words) {
       const ck = `${w.clue.r},${w.clue.c}`;
@@ -1508,6 +2043,40 @@ ${xref}
     }
     if (p.mode === "rect") {
       pg.lineWidth(PDF.frameLine).strokeColor(0).rect(ox, oy, a.cols * cell, a.rows * cell, "stroke");
+    }
+  }
+  function drawSolutionRow(pg, p, a, X, Y, k, cell, solution) {
+    const row = solutionRowLayout(p, a.minC * CELL, (a.minR + a.rows) * CELL);
+    if (!row) return;
+    const color = p.solution?.color ?? null;
+    if (row.label) {
+      const l = row.label;
+      if (l.inline) {
+        if (color) pg.fillHex(color);
+        else pg.fillColor(0.89);
+        pg.rect(X(l.x), Y(l.y), cell, cell, "both");
+        const fit = fitClueWith(l.text, false, measureClue);
+        const lh = fit.size * 1.08;
+        const box = clueTextBox(false, 0);
+        const first = l.y + box.y + (box.h - Math.min(fit.lines.length * lh, box.h)) / 2 + fit.size * 0.8;
+        pg.fillColor(0);
+        fit.lines.map(plainText).forEach((line, j) => pg.text(X(l.x + 3), Y(first + j * lh), line, "bold", fit.size * k, PDF.clueScale));
+      } else {
+        const size = 14;
+        const w = measureBold(l.text, size);
+        pg.fillColor(0).text(X(l.x + l.w - 8 - w), Y(l.y + CELL / 2 + 5), l.text, "bold", size * k);
+      }
+    }
+    for (const bx of row.boxes) {
+      if (color) pg.fillHex(color);
+      else pg.fillColor(1);
+      pg.rect(X(bx.x), Y(bx.y), cell, cell, "both");
+      pg.fillColor(0).text(X(bx.x + SOL.boxNumX), Y(bx.y + SOL.boxNumY), String(bx.n), "bold", SOL.boxNumSize * k);
+      if (solution && bx.letter) {
+        const size = PDF.letterSize;
+        const w = measureBold(bx.letter, size);
+        pg.text(X(bx.x + CELL / 2 - w / 2), Y(bx.y + CELL / 2 + size * 0.36), bx.letter, "bold", size * k);
+      }
     }
   }
   function drawArrow(pg, w, half, X, Y) {
@@ -1632,6 +2201,9 @@ ${xref}
       /** Wort, für das Vorschläge trotz 0 bekannter Buchstaben angefordert wurden */
       this.sugExpandedFor = null;
       this.ghost = [];
+      /** Modus „Felder wählen“ fürs Lösungswort */
+      this.solPicking = false;
+      this.solCandidates = [];
       this.cursor = null;
       this.entry = null;
       this.drag = null;
@@ -1691,6 +2263,32 @@ ${xref}
       this.settings = loadSettings();
       this.el.svg.insertAdjacentHTML("afterbegin", gridPatternDefs());
       this.panel = new Panel(el.panel, this);
+      this.clueSug = new ClueSuggestions(() => {
+        const w = findWord(this.p, this.selWordId);
+        if (this.clueOpen && w) this.updateClueSugs(w);
+      });
+      this.el.clueEditor.querySelector("#clue-sugs").addEventListener("pointerdown", (e) => e.preventDefault());
+      this.el.clueEditor.querySelector("#clue-sugs").addEventListener("click", (e) => {
+        const b = e.target.closest("button[data-text]");
+        if (!b) return;
+        this.el.clueInput.value = b.dataset.text;
+        this.onClueInput();
+        const i = this.el.clueInput.value.indexOf("\u2026");
+        if (i >= 0) this.el.clueInput.setSelectionRange(i, i + 1);
+        this.el.clueInput.focus();
+      });
+      this.solPanel = new SolutionPanel(el.panel, {
+        getPuzzle: () => this.p,
+        updateSolution: (fn, record) => this.updateSolution(fn, record),
+        enableSolution: (on) => this.enableSolution(on),
+        isPicking: () => this.solPicking,
+        setPicking: (on) => this.setPicking(on),
+        jumpToCell: (pos) => {
+          this.ensureVisibleCell(pos);
+          this.placeCursor(pos);
+        },
+        nextNeeded: () => this.nextNeeded()
+      });
       this.suggest = new SuggestBar(el.suggest, {
         pick: (e) => this.pickSuggestion(e),
         hover: (e) => this.hoverSuggestion(e),
@@ -1707,6 +2305,7 @@ ${xref}
         this.fitView();
         this.render();
       });
+      loadHyphenation(() => this.render());
     }
     // =====================================================================
     // Zeichnen
@@ -1716,6 +2315,8 @@ ${xref}
       if (!sel) this.setSingle(null);
       for (const id of [...this.selIds]) if (!findWord(this.p, id)) this.selIds.delete(id);
       if (this.selWordId) this.selIds.add(this.selWordId);
+      const nn = this.nextNeeded();
+      void nn;
       const sug = this.suggestState();
       if (!sug) this.ghost = [];
       const fixedKeys = /* @__PURE__ */ new Set();
@@ -1764,6 +2365,8 @@ ${xref}
         conflicts: mv ? mv.result.conflicts : [],
         ghost: this.ghost,
         forced: this.forced,
+        solCandidates: this.solPicking ? this.solCandidates : [],
+        moveBadExtra: this.drag?.kind === "solrow" ? this.drag.bad : [],
         marquee: mq ? { x: Math.min(mq.a.x, mq.b.x), y: Math.min(mq.a.y, mq.b.y), w: Math.abs(mq.a.x - mq.b.x), h: Math.abs(mq.a.y - mq.b.y) } : null,
         cursor: this.cursor,
         fixedKeys,
@@ -1779,6 +2382,8 @@ ${xref}
       });
       this.applyTransform();
       this.updateProgress(stats);
+      this.solPanel.update();
+      this.el.canvas.classList.toggle("sol-picking", this.solPicking);
       this.suggest.update(sug);
       this.panel.update();
       this.updateChrome();
@@ -1922,7 +2527,12 @@ ${xref}
     }
     changed() {
       clearTimeout(this.saveTimer);
-      this.saveTimer = window.setTimeout(() => savePuzzle(this.p), 250);
+      this.saveTimer = window.setTimeout(() => {
+        savePuzzle(this.p);
+        this.clueSug.remember(
+          this.p.words.filter((w) => w.text.trim() && isComplete(this.p, w)).map((w) => [wordLetters(this.p, w).join(""), w.text])
+        );
+      }, 250);
       this.render();
     }
     flash(msg, ms = 2500) {
@@ -2125,8 +2735,19 @@ ${xref}
       }
       if (this.entry) this.finishEntry();
       const info = buildIndex(this.p).get(posKey(cell));
+      if (info && info.letterWords.length && (e.altKey || this.solPicking)) {
+        e.preventDefault();
+        this.toggleSolutionCell(cell);
+        return;
+      }
       if (info && info.letterWords.length) {
         this.placeCursor(cell);
+        return;
+      }
+      const inl = this.p.solution?.display === "inline" ? this.p.solution.inline : void 0;
+      if (inl && inl.r === cell.r && inl.c === cell.c) {
+        this.drag = { kind: "solrow", start: cell, orig: { ...inl }, ok: true, bad: [] };
+        svg.setPointerCapture(e.pointerId);
         return;
       }
       if (info && info.clueWords.length) {
@@ -2174,6 +2795,21 @@ ${xref}
       if (d.kind === "marquee") {
         d.b = this.toWorld(e.clientX, e.clientY);
         d.ids = this.wordsInRect(d.a, d.b);
+        this.render();
+        return;
+      }
+      if (d.kind === "solrow") {
+        const cell2 = this.toCell(e.clientX, e.clientY);
+        const pos = { r: d.orig.r + cell2.r - d.start.r, c: d.orig.c + cell2.c - d.start.c };
+        const s = this.p.solution;
+        if (s.inline && s.inline.r === pos.r && s.inline.c === pos.c) return;
+        s.inline = pos;
+        d.bad = this.solRowConflicts();
+        d.ok = !d.bad.length;
+        if (!d.ok) {
+          this.el.status.textContent = "Die L\xF6sungsreihe braucht freie Felder";
+          this.el.status.classList.add("flash");
+        } else this.showHint("Loslassen, um die L\xF6sungsreihe hier abzulegen");
         this.render();
         return;
       }
@@ -2294,6 +2930,21 @@ ${xref}
         this.panel.reveal(this.selWordId);
         return;
       }
+      if (d.kind === "solrow") {
+        const s = this.p.solution;
+        const target = { ...s.inline };
+        s.inline = d.orig;
+        if (d.ok && (target.r !== d.orig.r || target.c !== d.orig.c)) {
+          this.history.record(this.p);
+          s.inline = target;
+          this.normalizeRect();
+          this.changed();
+        } else {
+          if (!d.ok) this.flash("Die L\xF6sungsreihe braucht freie Felder \u2013 nicht verschoben");
+          this.render();
+        }
+        return;
+      }
       if (d.kind === "move") {
         if (!d.result) {
           const now = performance.now();
@@ -2306,7 +2957,9 @@ ${xref}
         }
         if (d.result.ok) {
           this.history.record(this.p);
+          const old = this.p;
           this.p = d.result.puzzle;
+          this.carrySolution(old, new Set(d.words.map((w) => w.id)), d.dr, d.dc);
           this.normalizeRect();
           this.showHint(SELECT_HINT);
           this.changed();
@@ -2551,9 +3204,125 @@ ${xref}
         return;
       }
       this.history.record(this.p);
+      const old = this.p;
       this.p = res.puzzle;
+      this.carrySolution(old, this.selIds, dr, dc);
       this.normalizeRect();
       this.changed();
+    }
+    // =====================================================================
+    // Lösungswort
+    // =====================================================================
+    /** Lösungsfelder, die nur zu verschobenen Wörtern gehören, wandern mit. */
+    carrySolution(old, ids, dr, dc) {
+      const s = old.solution;
+      if (!s || !this.p.solution) return;
+      const stay = /* @__PURE__ */ new Set();
+      const moved = /* @__PURE__ */ new Set();
+      for (const w of old.words) for (const c of wordCells(w)) (ids.has(w.id) ? moved : stay).add(posKey(c));
+      this.p.solution.cells = s.cells.map(
+        (c) => moved.has(posKey(c)) && !stay.has(posKey(c)) ? { r: c.r + dr, c: c.c + dc } : c
+      );
+      pruneLetters(this.p);
+    }
+    enableSolution(on) {
+      var _a;
+      this.history.record(this.p);
+      if (on) (_a = this.p).solution ?? (_a.solution = { cells: [], display: "below", label: "L\xF6sungswort:", color: null });
+      else {
+        delete this.p.solution;
+        this.solPicking = false;
+      }
+      this.solPanel.showTab("solution");
+      this.changed();
+    }
+    updateSolution(fn, record = true) {
+      if (!this.p.solution) return;
+      if (record) this.history.record(this.p);
+      const before = this.p.solution.display;
+      fn(this.p.solution);
+      const s = this.p.solution;
+      if (s.display === "inline" && (!s.inline || before !== "inline")) this.placeInlineRow();
+      if (s.display === "inline" && s.label === "L\xF6sungswort:" && before !== "inline") s.label = "L\xF6sung";
+      if (s.display === "below" && !s.label.trim() && before !== "below") s.label = "L\xF6sungswort:";
+      this.normalizeRect();
+      this.changed();
+    }
+    setPicking(on) {
+      if (on && !this.p.solution) this.enableSolution(true);
+      if (this.entry || this.clueOpen) this.finishEntry();
+      this.solPicking = on;
+      this.cursor = null;
+      if (on) this.showHint("Felder w\xE4hlen: Klick auf Buchstabenfelder f\xFCgt sie als n\xE4chste L\xF6sungsbuchstaben hinzu (nochmal klicken entfernt) \xB7 Esc: fertig", true);
+      else this.showHint(HINT, true);
+      this.render();
+    }
+    toggleSolutionCell(cell) {
+      var _a;
+      this.history.record(this.p);
+      (_a = this.p).solution ?? (_a.solution = { cells: [], display: "below", label: "L\xF6sungswort:", color: null });
+      const s = this.p.solution;
+      const i = s.cells.findIndex((c) => c.r === cell.r && c.c === cell.c);
+      if (i >= 0) s.cells.splice(i, 1);
+      else s.cells.push(cell);
+      this.solPanel.showTab("solution");
+      this.changed();
+    }
+    /** Nächster gesuchter Buchstabe laut vorgegebenem Lösungswort (+ passende Felder). */
+    nextNeeded() {
+      this.solCandidates = [];
+      const s = this.p.solution;
+      if (!s?.target || s.cells.length >= s.target.length) return null;
+      const letter = s.target[s.cells.length];
+      const used = new Set(s.cells.map(posKey));
+      for (const [k, l] of Object.entries(this.p.letters)) {
+        if (l === letter && !used.has(k)) {
+          const [r, c] = k.split(",").map(Number);
+          this.solCandidates.push({ r, c });
+        }
+      }
+      return { index: s.cells.length, letter, candidates: this.solCandidates.length };
+    }
+    /** Felder der Lösungsreihe, die nicht frei sind. */
+    solRowConflicts() {
+      const idx = buildIndex(this.p);
+      return solutionRowCells(this.p).filter((c) => {
+        const info = idx.get(posKey(c));
+        const blocked = !!info && (info.clueWords.length > 0 || info.letterWords.length > 0);
+        const outside = this.p.mode === "rect" && !this.frameUnlocked && (c.r < 0 || c.c < 0);
+        return blocked || outside;
+      });
+    }
+    /** Lösungsreihe im Rätsel: erste freie Stelle von unten suchen, sonst unter den Rahmen. */
+    placeInlineRow() {
+      const s = this.p.solution;
+      const n2 = Math.max(1, solutionLength(s));
+      const idx = buildIndex(this.p);
+      const free = (r, c) => {
+        const info = idx.get(`${r},${c}`);
+        return !info || !info.clueWords.length && !info.letterWords.length;
+      };
+      for (let r = this.p.frame.rows - 1; r >= 0; r--) {
+        for (let c = 0; c + n2 < this.p.frame.cols; c++) {
+          let ok = true;
+          for (let i = 0; i <= n2 && ok; i++) ok = free(r, c + i);
+          if (ok) {
+            s.inline = { r, c };
+            return;
+          }
+        }
+      }
+      s.inline = { r: this.p.frame.rows, c: 0 };
+    }
+    ensureVisibleCell(pos) {
+      const r = this.el.svg.getBoundingClientRect();
+      const size = CELL * this.view.s;
+      const x = pos.c * size + this.view.tx;
+      const y = pos.r * size + this.view.ty;
+      if (x >= 16 && y >= 16 && x + size <= r.width - 16 && y + size <= r.height - 16) return;
+      this.view.tx += r.width / 2 - (x + size / 2);
+      this.view.ty += r.height / 2 - (y + size / 2);
+      this.applyTransform();
     }
     deleteWord(id) {
       this.history.record(this.p);
@@ -2573,8 +3342,9 @@ ${xref}
       this.clueRecorded = !!this.entry?.isNew;
       ta.value = w.text;
       this.el.clueEditor.hidden = false;
-      this.positionClueEditor();
       this.updateClueHint(w);
+      this.updateClueSugs(w);
+      this.positionClueEditor();
       ta.focus();
       ta.select();
     }
@@ -2604,6 +3374,24 @@ ${xref}
       w.text = this.el.clueInput.value;
       this.updateClueHint(w);
       this.changed();
+    }
+    /** Fragevorschläge unter dem Frage-Feld (sobald das Wort vollständig ist). */
+    updateClueSugs(w) {
+      const box = this.el.clueEditor.querySelector("#clue-sugs");
+      if (!isComplete(this.p, w)) {
+        box.innerHTML = '<span class="clue-sugs-note">Fragevorschl\xE4ge erscheinen, sobald das Wort eingetragen ist</span>';
+        return;
+      }
+      const answer = wordLetters(this.p, w).join("");
+      this.suggest.ensureLoaded();
+      const cat = this.suggest.dict?.lookup(answer)?.category;
+      const list = this.clueSug.get(answer, cat, this.el.clueInput.value).slice(0, 12);
+      if (!list.length) {
+        box.innerHTML = this.clueSug.ready ? '<span class="clue-sugs-note">Keine Vorschl\xE4ge f\xFCr dieses Wort</span>' : '<span class="clue-sugs-note">Vorschl\xE4ge werden geladen \u2026</span>';
+        return;
+      }
+      const esc2 = (t) => t.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+      box.innerHTML = list.map((s) => `<button tabindex="-1" class="sug-${s.kind}" data-text="${esc2(s.text)}" title="${s.kind === "own" ? "fr\xFCher von dir verwendet" : s.kind === "cat" ? "Kategorie" : "Synonym (OpenThesaurus)"}">${s.kind === "own" ? "\u2605 " : ""}${esc2(s.text)}</button>`).join("");
     }
     updateClueHint(w) {
       const fit = fitClue(w.text, isSplit(this.p, w));
@@ -2670,11 +3458,16 @@ ${xref}
     finishEntry() {
       if (this.clueOpen) this.closeClueEditor();
       const wasNew = !!this.entry?.isNew;
+      const w = findWord(this.p, this.entry?.wordId);
       this.entry = null;
       this.cursor = null;
       this.showHint();
       if (wasNew && this.autoClue()) this.changed();
       else this.render();
+      if (wasNew && w && !w.text.trim() && isComplete(this.p, w)) {
+        this.setSingle(w.id);
+        this.openClueEditor(w);
+      }
     }
     /**
      * Hilfe „Fragekästchen automatisch“: offene Reihen mit genau einem möglichen
@@ -2841,6 +3634,10 @@ ${xref}
           this.spacePanned = false;
           this.el.canvas.classList.add("panning");
         }
+        return;
+      }
+      if (e.key === "Escape" && this.solPicking) {
+        this.setPicking(false);
         return;
       }
       if (e.key === "Escape") {

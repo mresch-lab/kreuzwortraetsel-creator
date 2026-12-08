@@ -72,6 +72,11 @@ export class Dictionary {
     return { items, total };
   }
 
+  /** Eintrag zu einer Rätselform (häufigster), z. B. für die Kategorie. */
+  lookup(letters: string): Entry | undefined {
+    return this.byLength.get(letters.length)?.find((e) => e.letters === letters);
+  }
+
   /** Gibt es mindestens ein Wort für das Muster? (schnell, für Längen-Vorschläge) */
   has(pattern: string[], exclude?: Set<string>): number {
     return this.match(pattern, 0, exclude).total;

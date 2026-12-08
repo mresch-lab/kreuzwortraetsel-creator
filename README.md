@@ -30,6 +30,7 @@ Das fertig gebaute Programm liegt in `dist/app.js` und ist im Repo enthalten.
 | Offene Reihe schließen | Klick aufs blaue „+“, oder „+“ ziehen, um das Wort zu verlängern |
 | Verschieben / Zoomen | Mausrad bzw. Leertaste + Ziehen / Strg + Mausrad |
 | Wortvorschläge | Erscheinen beim Eintippen; Klick oder Taste 1–9 übernimmt |
+| Lösungswort | Reiter „Lösungswort“: Alt + Klick oder „Felder wählen“ |
 | PDF | Knopf „PDF“: Rätsel und Lösung als A4-PDF |
 | Rückgängig | Strg + Z / Strg + Y |
 
@@ -60,3 +61,7 @@ Quellen, jeweils [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)
 [german-nouns](https://github.com/gambolputty/german-nouns) (Wiktionary),
 Reihenfolge nach [FrequencyWords](https://github.com/hermitdave/FrequencyWords) (OpenSubtitles).
 Die bearbeitete Liste steht unter derselben Lizenz.
+
+Außerdem (LGPL): `data/synonyme.js` aus [OpenThesaurus](https://www.openthesaurus.de) (Daniel Naber und Mitwirkende)
+und `data/trennung.js` aus den Trennmustern `hyph_de_AT` der [LibreOffice-Wörterbücher](https://github.com/LibreOffice/dictionaries)
+(nach TeX `dehyphn.tex`). Erzeugt mit `scripts/build-thesaurus.py` bzw. `scripts/build-hyphen.py`.

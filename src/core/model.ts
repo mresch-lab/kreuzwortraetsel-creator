@@ -34,11 +34,27 @@ export interface Frame {
  */
 export type Mode = 'free' | 'rect';
 
+/** Lösungswort: markierte Felder, Reihenfolge = Nummer (1, 2, 3 …). */
+export interface Solution {
+  cells: Pos[];
+  /** vorgegebenes Lösungswort in Rätselform (optional), z. B. „LEINWAND“ */
+  target?: string;
+  /** below = eigene Zeile unter dem Rätsel, inline = Reihe im Rätsel, none = nicht anzeigen */
+  display: 'below' | 'inline' | 'none';
+  /** inline: Feld der Beschriftung, die Kästchen folgen rechts daneben */
+  inline?: Pos;
+  /** Beschriftung, z. B. „Lösungswort:“ oder „Wappen von …“ */
+  label: string;
+  /** Lösungsfelder einfärben (null = nicht einfärben) */
+  color: string | null;
+}
+
 export interface Puzzle {
   version: 1;
   mode: Mode;
   /** Titel fürs PDF (optional) */
   title?: string;
+  solution?: Solution;
   frame: Frame;
   words: Word[];
   /** Buchstaben pro Feld, Schlüssel "r,c". Leere Felder haben keinen Eintrag. */
@@ -169,6 +185,10 @@ export function inFrame(p: Puzzle, pos: Pos): boolean {
 export function minFrame(p: Puzzle): Frame {
   let rows = 1;
   let cols = 1;
+  for (const c of solutionRowCells(p)) {
+    rows = Math.max(rows, c.r + 1);
+    cols = Math.max(cols, c.c + 1);
+  }
   for (const w of p.words) {
     for (const c of [w.clue, ...wordCells(w)]) {
       rows = Math.max(rows, c.r + 1);
@@ -194,6 +214,10 @@ export function translate(p: Puzzle, dr: number, dc: number): void {
     letters[key(r + dr, c + dc)] = v;
   }
   p.letters = letters;
+  if (p.solution) {
+    p.solution.cells = p.solution.cells.map((c) => ({ r: c.r + dr, c: c.c + dc }));
+    if (p.solution.inline) p.solution.inline = { r: p.solution.inline.r + dr, c: p.solution.inline.c + dc };
+  }
 }
 
 /**
@@ -221,6 +245,12 @@ export function checkPlacement(p: Puzzle, cand: WordShape, opts: { frameUnlocked
   const clueK = posKey(cand.clue);
 
   if (cand.length < 2) fail('Ein Wort braucht mindestens 2 Buchstaben', ...cells);
+
+  // Lösungsreihe im Rätsel ist belegt
+  const solRow = new Set(solutionRowCells(p).map(posKey));
+  if (solRow.size) {
+    for (const pos of [cand.clue, ...cells]) if (solRow.has(posKey(pos))) fail('Hier liegt die Lösungsreihe', pos);
+  }
 
   if (p.mode === 'rect' && !opts.frameUnlocked) {
     for (const pos of [cand.clue, ...cells]) {
@@ -329,13 +359,34 @@ export function placeWithMerge(p: Puzzle, cand: WordShape, opts: { frameUnlocked
   return { ok: false, reason: 'Nicht möglich', badCells: [], puzzle: p, extended: [] };
 }
 
-/** Entfernt Buchstaben, die zu keinem Wort mehr gehören. */
+/** Entfernt Buchstaben (und Lösungsfelder), die zu keinem Wort mehr gehören. */
 export function pruneLetters(p: Puzzle): void {
   const covered = new Set<string>();
   for (const w of p.words) for (const c of wordCells(w)) covered.add(posKey(c));
   for (const k of Object.keys(p.letters)) {
     if (!covered.has(k) || !p.letters[k]) delete p.letters[k];
   }
+  if (p.solution) p.solution.cells = p.solution.cells.filter((c) => covered.has(posKey(c)));
+}
+
+/** Anzahl Kästchen des Lösungsworts (markierte Felder bzw. Länge des Ziels). */
+export function solutionLength(s: Solution | undefined): number {
+  return s ? Math.max(s.cells.length, s.target?.length ?? 0) : 0;
+}
+
+/** Felder der Lösungsreihe im Rätsel (Beschriftung + Kästchen), sonst leer. */
+export function solutionRowCells(p: Puzzle): Pos[] {
+  const s = p.solution;
+  if (!s || s.display !== 'inline' || !s.inline) return [];
+  const n = solutionLength(s);
+  return Array.from({ length: n + 1 }, (_, i) => ({ r: s.inline!.r, c: s.inline!.c + i }));
+}
+
+/** Lösungsbuchstaben in Reihenfolge ('' = Feld fehlt oder leer). */
+export function solutionLetters(p: Puzzle): string[] {
+  const s = p.solution;
+  if (!s) return [];
+  return Array.from({ length: solutionLength(s) }, (_, i) => (s.cells[i] ? getLetter(p, s.cells[i]) : ''));
 }
 
 export function removeWord(p: Puzzle, id: string): void {

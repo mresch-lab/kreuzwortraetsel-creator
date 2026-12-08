@@ -1,7 +1,7 @@
 /**
  * Auswertungen für die Rechteck-Hilfen: offene Reihen, Füllgrad, Löcher.
  */
-import { buildIndex, checkPlacement, inFrame, isComplete, key, posKey, wordCells, type Dir, type Pos, type Puzzle, type Word, type WordShape } from './model';
+import { buildIndex, checkPlacement, inFrame, isComplete, key, posKey, solutionRowCells, wordCells, type Dir, type Pos, type Puzzle, type Word, type WordShape } from './model';
 
 export interface Run {
   dir: Dir;
@@ -63,6 +63,7 @@ export interface FrameStats {
 
 export function frameStats(p: Puzzle): FrameStats {
   const idx = buildIndex(p);
+  const solRow = new Set(solutionRowCells(p).map(posKey));
   const holes: Pos[] = [];
   let filled = 0;
   let letters = 0;
@@ -72,7 +73,7 @@ export function frameStats(p: Puzzle): FrameStats {
       const info = idx.get(key(r, c));
       const isClue = !!info?.clueWords.length;
       const n = info?.letterWords.length ?? 0;
-      if (isClue || n) filled++;
+      if (isClue || n || solRow.has(key(r, c))) filled++;
       else holes.push({ r, c });
       if (n) letters++;
       if (n >= 2) checked++;
@@ -129,10 +130,12 @@ export function forcedClueCells(p: Puzzle): Pos[] {
   const idx = buildIndex(p);
   const isLetter = (r: number, c: number) => (idx.get(key(r, c))?.letterWords.length ?? 0) > 0;
   const out: Pos[] = [];
+  const solRow = new Set(solutionRowCells(p).map(posKey));
   for (let r = 0; r < p.frame.rows; r++) {
     for (let c = 0; c < p.frame.cols; c++) {
       const info = idx.get(key(r, c));
       if (info && (info.clueWords.length || info.letterWords.length)) continue;
+      if (solRow.has(key(r, c))) continue;
       if (forcedAt(p, idx, isLetter, { r, c })) out.push({ r, c });
     }
   }

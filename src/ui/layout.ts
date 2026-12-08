@@ -1,5 +1,6 @@
-import { fitText, type FitOptions, type FitResult, type Measure } from '../core/textfit';
-import { isComplete, wordsAtClue, type Puzzle, type Word } from '../core/model';
+import { fitText, setHyphenator, type FitOptions, type FitResult, type Measure } from '../core/textfit';
+import { Hyphenator } from '../core/hyphen';
+import { isComplete, solutionLength, solutionLetters, wordsAtClue, type Puzzle, type Word } from '../core/model';
 
 /** Kantenlänge eines Feldes in Zeichen-Einheiten (SVG). */
 export const CELL = 40;
@@ -88,4 +89,109 @@ export function wordIssues(p: Puzzle, w: Word): IssueKind[] {
   if (w.length < 2) out.push('short');
   if (!isComplete(p, w)) out.push('incomplete');
   return out;
+}
+
+// ---- Lösungswort (Kreis mit Lücke rechts unten, Zahl in der Lücke) ----
+/** Maße in Zeichen-Einheiten (Feld = 40), gelten für Bildschirm und PDF */
+export const SOL = {
+  cx: 20,
+  cy: 19.5,
+  r: 16,
+  /** Lücke im Kreis zwischen diesen Winkeln (Grad, 0 = rechts, im Uhrzeigersinn) */
+  gapFrom: 14,
+  gapTo: 76,
+  stroke: 1.4,
+  numX: 32.2,
+  numY: 36.6, // Grundlinie der Zahl
+  numSize: 10.5,
+  /** Nummer in den Kästchen der Lösungszeile (links oben) */
+  boxNumX: 3.5,
+  boxNumY: 11,
+  boxNumSize: 9.5,
+  /** Breite der Beschriftung vor der Lösungszeile unter dem Rätsel */
+  labelWidth: 120,
+};
+
+/** Farben zum Einfärben der Lösungsfelder (bewusst kein Rot) */
+export const SOL_COLORS: { name: string; value: string | null }[] = [
+  { name: 'keine', value: null },
+  { name: 'Orange', value: '#f0a04b' },
+  { name: 'Gelb', value: '#f6d55c' },
+  { name: 'Hellblau', value: '#9fd3f0' },
+  { name: 'Grün', value: '#a8d98a' },
+  { name: 'Grau', value: '#c9ced6' },
+];
+
+export function solArcPoints(x: number, y: number): { start: [number, number]; end: [number, number] } {
+  const pt = (deg: number): [number, number] => {
+    const a = (deg * Math.PI) / 180;
+    return [x + SOL.cx + SOL.r * Math.cos(a), y + SOL.cy + SOL.r * Math.sin(a)];
+  };
+  return { start: pt(SOL.gapTo), end: pt(SOL.gapFrom + 360) };
+}
+
+export interface SolBox {
+  x: number;
+  y: number;
+  n: number;
+  letter: string;
+  /** Buchstabe aus dem vorgegebenen Lösungswort, noch ohne Feld */
+  hint: string;
+}
+
+export interface SolRow {
+  label: { x: number; y: number; w: number; h: number; text: string; inline: boolean } | null;
+  boxes: SolBox[];
+}
+
+/**
+ * Lage der Lösungszeile in Weltkoordinaten.
+ * bottom/left: untere linke Ecke des gedruckten Bereichs (für „unter dem Rätsel“).
+ */
+export function solutionRowLayout(p: Puzzle, left: number, bottom: number): SolRow | null {
+  const s = p.solution;
+  if (!s || s.display === 'none') return null;
+  const n = solutionLength(s);
+  if (!n) return null;
+  const letters = solutionLetters(p);
+  const target = s.target ?? '';
+  const mk = (x: number, y: number, i: number): SolBox => ({
+    x,
+    y,
+    n: i + 1,
+    letter: letters[i] ?? '',
+    hint: !letters[i] && target[i] ? target[i] : '',
+  });
+  if (s.display === 'inline') {
+    if (!s.inline) return null;
+    const x0 = s.inline.c * CELL;
+    const y0 = s.inline.r * CELL;
+    return {
+      label: { x: x0, y: y0, w: CELL, h: CELL, text: s.label, inline: true },
+      boxes: Array.from({ length: n }, (_, i) => mk(x0 + (i + 1) * CELL, y0, i)),
+    };
+  }
+  const y0 = bottom + CELL * 0.6;
+  const lw = s.label.trim() ? SOL.labelWidth : 0;
+  return {
+    label: lw ? { x: left, y: y0, w: lw, h: CELL, text: s.label, inline: false } : null,
+    boxes: Array.from({ length: n }, (_, i) => mk(left + lw + i * CELL, y0, i)),
+  };
+}
+
+/** Silbentrennung laden (data/trennung.js per <script>, funktioniert ohne Server). */
+export function loadHyphenation(onReady: () => void): void {
+  const w = window as unknown as { KWR_HYPHEN?: { compound: string; syllable: string } };
+  const init = () => {
+    if (!w.KWR_HYPHEN) return;
+    const h = new Hyphenator(w.KWR_HYPHEN);
+    setHyphenator((word) => h.split(word));
+    fitCache.clear();
+    onReady();
+  };
+  if (w.KWR_HYPHEN) return init();
+  const s = document.createElement('script');
+  s.src = 'data/trennung.js';
+  s.onload = init;
+  document.head.appendChild(s);
 }

@@ -5,6 +5,7 @@
 import {
   buildIndex,
   contentBounds,
+  wordBounds,
   getLetter,
   isStraight,
   key,
@@ -20,7 +21,7 @@ import {
 import { plainText } from '../core/textfit';
 import type { Run } from '../core/analysis';
 import type { Conflict } from '../core/group';
-import { CELL, CLUE_FONT, CLUE_WEIGHT, LETTER_FONT, clueTextBox, fitClue, wordIssues } from './layout';
+import { CELL, CLUE_FONT, CLUE_WEIGHT, LETTER_FONT, SOL, clueTextBox, fitClue, solArcPoints, solutionRowLayout, wordIssues } from './layout';
 
 // ---- Farben (bewusst kein Rot) ----
 const COLOR = {
@@ -91,6 +92,10 @@ export interface RenderInput {
   preview: Preview | null;
   validate: boolean;
   showHandle: boolean;
+  /** Lösungswort: Felder, die zum nächsten gesuchten Buchstaben passen */
+  solCandidates: Pos[];
+  /** Lösungsreihe: belegte Felder beim Verschieben */
+  moveBadExtra: Pos[];
   /** Pflicht-Fragekästchen (Rechteck-Hilfe) */
   forced: Pos[];
   /** Rechteck-Hilfe Fortschritt: leere Felder im Rahmen */
@@ -145,6 +150,10 @@ export function renderWorld(inp: RenderInput): string {
     out.push(rect(r, c, `fill="#fff" stroke="${COLOR.ink}" stroke-width="1"`));
   }
 
+  // Lösungsfelder einfärben
+  const sol = p.solution;
+  if (sol?.color) for (const c of sol.cells) out.push(rect(c.r, c.c, `fill="${sol.color}" stroke="${COLOR.ink}" stroke-width="1"`));
+
   // 3) Markierungen: fixe Felder, gewähltes Wort, Cursor
   for (const k of inp.fixedKeys) {
     const [r, c] = k.split(',').map(Number);
@@ -166,6 +175,13 @@ export function renderWorld(inp: RenderInput): string {
       `<text x="${c * CELL + CELL / 2}" y="${r * CELL + CELL / 2 + LETTER_BASELINE}" class="letter" font-family="${esc(LETTER_FONT)}" font-size="${LETTER_SIZE}" font-weight="600" text-anchor="middle" fill="${COLOR.letter}">${esc(ch)}</text>`,
     );
   }
+
+  // Lösungsfelder: Kreis mit Lücke rechts unten, Nummer in der Lücke
+  if (sol) sol.cells.forEach((c, i) => out.push(solutionMark(c.c * CELL, c.r * CELL, i + 1)));
+  for (const c of inp.solCandidates) {
+    out.push(`<circle cx="${c.c * CELL + SOL.cx}" cy="${c.r * CELL + SOL.cy}" r="${SOL.r}" fill="none" stroke="${COLOR.accent}" stroke-width="2" stroke-dasharray="4 3"/>`);
+  }
+  out.push(renderSolutionRow(p));
 
   for (const g of inp.ghost) {
     out.push(
@@ -203,7 +219,7 @@ export function renderWorld(inp: RenderInput): string {
   for (const pr of inp.proposals) out.push(renderProposal(pr));
 
   // Verschieben/Einfügen: Probleme markieren (bernsteinfarben, nie rot)
-  for (const b of inp.moveBad) {
+  for (const b of [...inp.moveBad, ...inp.moveBadExtra]) {
     out.push(`<rect x="${b.c * CELL + 1.5}" y="${b.r * CELL + 1.5}" width="${CELL - 3}" height="${CELL - 3}" fill="${COLOR.warnSoft}" stroke="${COLOR.warn}" stroke-width="2.5" rx="2"/>`);
   }
   for (const k of inp.conflicts) {
@@ -230,6 +246,51 @@ export function renderWorld(inp: RenderInput): string {
     );
   }
 
+  return out.join('');
+}
+
+export function solutionMark(x: number, y: number, n: number): string {
+  const { start, end } = solArcPoints(x, y);
+  return (
+    `<path d="M ${start[0]} ${start[1]} A ${SOL.r} ${SOL.r} 0 1 1 ${end[0]} ${end[1]}" fill="none" stroke="${COLOR.ink}" stroke-width="${SOL.stroke}" pointer-events="none"/>` +
+    `<text x="${x + SOL.numX}" y="${y + SOL.numY}" font-family="${esc(LETTER_FONT)}" font-size="${SOL.numSize}" font-weight="700" text-anchor="middle" fill="${COLOR.ink}" pointer-events="none">${n}</text>`
+  );
+}
+
+/** Lösungszeile: im Rätsel oder unter dem Rätsel. */
+function renderSolutionRow(p: Puzzle): string {
+  const b = wordBounds(p);
+  const rectMode = p.mode === 'rect' || !b;
+  const left = rectMode ? 0 : b!.minC * CELL;
+  const bottom = rectMode ? p.frame.rows * CELL : (b!.maxR + 1) * CELL;
+  const row = solutionRowLayout(p, left, bottom);
+  if (!row) return '';
+  const color = p.solution?.color ?? null;
+  const out: string[] = ['<g class="sol-row">'];
+  if (row.label) {
+    const l = row.label;
+    if (l.inline) {
+      out.push(`<rect x="${l.x}" y="${l.y}" width="${l.w}" height="${l.h}" fill="${color ?? '#e4e7ec'}" stroke="${COLOR.ink}" stroke-width="1"/>`);
+      const fit = fitClue(l.text, false);
+      const lh = fit.size * 1.08;
+      const box = clueTextBox(false, 0);
+      const top = l.y + box.y + (box.h - Math.min(fit.lines.length * lh, box.h)) / 2 + fit.size * 0.86;
+      fit.lines.forEach((line, j) =>
+        out.push(`<text x="${l.x + 3}" y="${top + j * lh}" font-family="${esc(CLUE_FONT)}" font-weight="${CLUE_WEIGHT}" font-stretch="condensed" font-size="${fit.size}" fill="${COLOR.ink}">${esc(plainText(line))}</text>`),
+      );
+    } else {
+      out.push(`<text x="${l.x + l.w - 8}" y="${l.y + CELL / 2 + 5}" font-family="${esc(LETTER_FONT)}" font-size="14" font-weight="700" text-anchor="end" fill="${COLOR.ink}">${esc(l.text)}</text>`);
+    }
+  }
+  for (const bx of row.boxes) {
+    out.push(`<rect x="${bx.x}" y="${bx.y}" width="${CELL}" height="${CELL}" fill="${color ?? '#ffffff'}" stroke="${COLOR.ink}" stroke-width="1"/>`);
+    out.push(`<text x="${bx.x + SOL.boxNumX}" y="${bx.y + SOL.boxNumY}" font-family="${esc(LETTER_FONT)}" font-size="${SOL.boxNumSize}" font-weight="700" fill="${COLOR.ink}">${bx.n}</text>`);
+    const ch = bx.letter || bx.hint;
+    if (ch) {
+      out.push(`<text x="${bx.x + CELL / 2}" y="${bx.y + CELL / 2 + LETTER_BASELINE}" font-family="${esc(LETTER_FONT)}" font-size="${LETTER_SIZE}" font-weight="600" text-anchor="middle" fill="${bx.letter ? COLOR.letter : '#b4bac4'}">${esc(ch)}</text>`);
+    }
+  }
+  out.push('</g>');
   return out.join('');
 }
 

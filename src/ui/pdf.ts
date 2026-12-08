@@ -1,10 +1,10 @@
 /**
  * PDF-Export (A4, fixe Millimeter-Maße): Rätselseite und/oder Lösungsseite in einer Datei.
  */
-import { buildIndex, isStraight, startPos, wordBounds, wordsAtClue, type Puzzle, type Word } from '../core/model';
+import { buildIndex, isStraight, solutionLength, solutionRowCells, startPos, wordBounds, wordsAtClue, type Puzzle, type Word } from '../core/model';
 import { plainText } from '../core/textfit';
 import { A4, PdfDocument, type PdfPage } from '../core/pdfwriter';
-import { CELL, clueTextBox, fitClueWith } from './layout';
+import { CELL, SOL, clueTextBox, fitClueWith, solutionRowLayout } from './layout';
 
 // ---- Stellschrauben (Millimeter) ----
 export const PDF = {
@@ -38,7 +38,15 @@ interface Area {
 export function printArea(p: Puzzle): Area {
   const b = wordBounds(p);
   if (p.mode === 'rect' || !b) return { minR: 0, minC: 0, rows: p.frame.rows, cols: p.frame.cols };
-  return { minR: b.minR, minC: b.minC, rows: b.maxR - b.minR + 1, cols: b.maxC - b.minC + 1 };
+  // freies Rätsel: Lösungsreihe im Rätsel mit einbeziehen
+  let { minR, minC, maxR, maxC } = b;
+  for (const c of solutionRowCells(p)) {
+    minR = Math.min(minR, c.r);
+    minC = Math.min(minC, c.c);
+    maxR = Math.max(maxR, c.r);
+    maxC = Math.max(maxC, c.c);
+  }
+  return { minR, minC, rows: maxR - minR + 1, cols: maxC - minC + 1 };
 }
 
 /** Größte Feldgröße, bei der das Rätsel noch auf die A4-Seite passt. */
@@ -47,7 +55,11 @@ export function maxFitMm(p: Puzzle, _withTitle = true): number {
   const w = A4.w - 2 * PDF.margin;
   // Lösungsseite hat immer eine Titelzeile („Lösung“) → mit Titel rechnen
   const h = A4.h - 2 * PDF.margin - (PDF.titleGap + PDF.titleSize);
-  return Math.floor(Math.min(w / a.cols, h / a.rows) * 2) / 2;
+  // Lösungszeile unter dem Rätsel braucht 1,6 Feldhöhen und ggf. mehr Breite
+  const below = p.solution?.display === 'below' && solutionLength(p.solution) > 0;
+  const rows = a.rows + (below ? 1.6 : 0);
+  const cols = below ? Math.max(a.cols, solutionLength(p.solution) + (p.solution!.label.trim() ? SOL.labelWidth / CELL : 0)) : a.cols;
+  return Math.floor(Math.min(w / cols, h / rows) * 2) / 2;
 }
 
 /** Vorschlag: so groß wie möglich, aber höchstens PDF.maxCell (Zeitungsgröße). */
@@ -105,6 +117,31 @@ function drawPage(pg: PdfPage, p: Puzzle, o: PdfOptions, cell: number, solution:
     }
   }
 
+  // Lösungsfelder: einfärben, Kreis mit Lücke, Nummer
+  const sol = p.solution;
+  if (sol) {
+    sol.cells.forEach((c, i) => {
+      const x = X(c.c * CELL);
+      const y = Y(c.r * CELL);
+      if (sol.color) {
+        pg.fillHex(sol.color).rect(x, y, cell, cell, 'both');
+        const ch = p.letters[`${c.r},${c.c}`];
+        if (solution && ch) {
+          const size = PDF.letterSize;
+          const w = measureBold(ch, size);
+          pg.fillColor(0).text(X(c.c * CELL + CELL / 2 - w / 2), Y(c.r * CELL + CELL / 2 + size * 0.36), ch, 'bold', size * k);
+        }
+      }
+      pg.strokeColor(0).lineWidth(SOL.stroke * k * 0.9);
+      pg.arc(x + SOL.cx * k, y + SOL.cy * k, SOL.r * k, SOL.gapTo, SOL.gapFrom + 360);
+      const num = String(i + 1);
+      const nw = measureBold(num, SOL.numSize);
+      pg.fillColor(0).text(x + (SOL.numX - nw / 2) * k, y + SOL.numY * k, num, 'bold', SOL.numSize * k);
+    });
+    pg.lineWidth(PDF.gridLine).strokeColor(0);
+    drawSolutionRow(pg, p, a, X, Y, k, cell, solution);
+  }
+
   // Fragekästchen
   const done = new Set<string>();
   for (const w of p.words) {
@@ -150,6 +187,51 @@ function drawPage(pg: PdfPage, p: Puzzle, o: PdfOptions, cell: number, solution:
   // Außenrahmen beim Rechteck-Rätsel
   if (p.mode === 'rect') {
     pg.lineWidth(PDF.frameLine).strokeColor(0).rect(ox, oy, a.cols * cell, a.rows * cell, 'stroke');
+  }
+}
+
+/** Lösungszeile: unter dem Rätsel oder im Rätsel. */
+function drawSolutionRow(
+  pg: PdfPage,
+  p: Puzzle,
+  a: Area,
+  X: (v: number) => number,
+  Y: (v: number) => number,
+  k: number,
+  cell: number,
+  solution: boolean,
+): void {
+  const row = solutionRowLayout(p, a.minC * CELL, (a.minR + a.rows) * CELL);
+  if (!row) return;
+  const color = p.solution?.color ?? null;
+  if (row.label) {
+    const l = row.label;
+    if (l.inline) {
+      if (color) pg.fillHex(color);
+      else pg.fillColor(0.89);
+      pg.rect(X(l.x), Y(l.y), cell, cell, 'both');
+      const fit = fitClueWith(l.text, false, measureClue);
+      const lh = fit.size * 1.08;
+      const box = clueTextBox(false, 0);
+      const first = l.y + box.y + (box.h - Math.min(fit.lines.length * lh, box.h)) / 2 + fit.size * 0.8;
+      pg.fillColor(0);
+      fit.lines.map(plainText).forEach((line, j) => pg.text(X(l.x + 3), Y(first + j * lh), line, 'bold', fit.size * k, PDF.clueScale));
+    } else {
+      const size = 14;
+      const w = measureBold(l.text, size);
+      pg.fillColor(0).text(X(l.x + l.w - 8 - w), Y(l.y + CELL / 2 + 5), l.text, 'bold', size * k);
+    }
+  }
+  for (const bx of row.boxes) {
+    if (color) pg.fillHex(color);
+    else pg.fillColor(1);
+    pg.rect(X(bx.x), Y(bx.y), cell, cell, 'both');
+    pg.fillColor(0).text(X(bx.x + SOL.boxNumX), Y(bx.y + SOL.boxNumY), String(bx.n), 'bold', SOL.boxNumSize * k);
+    if (solution && bx.letter) {
+      const size = PDF.letterSize;
+      const w = measureBold(bx.letter, size);
+      pg.text(X(bx.x + CELL / 2 - w / 2), Y(bx.y + CELL / 2 + size * 0.36), bx.letter, 'bold', size * k);
+    }
   }
 }
 

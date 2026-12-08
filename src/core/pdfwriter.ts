@@ -41,6 +41,37 @@ export class PdfPage {
     return this;
   }
 
+  /** Füllfarbe als #rrggbb */
+  fillHex(hex: string): this {
+    const v = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+    this.ops.push(`${v.map(n).join(' ')} rg`);
+    return this;
+  }
+
+  /** Kreisbogen (Mittelpunkt, Radius in mm; Winkel in Grad, 0 = rechts, im Uhrzeigersinn wie am Bildschirm) */
+  arc(cx: number, cy: number, r: number, fromDeg: number, toDeg: number): this {
+    const segs = Math.max(1, Math.ceil(Math.abs(toDeg - fromDeg) / 90));
+    const step = (toDeg - fromDeg) / segs;
+    const pt = (deg: number) => {
+      const a = (deg * Math.PI) / 180;
+      return [cx + r * Math.cos(a), cy + r * Math.sin(a)];
+    };
+    const [sx, sy] = pt(fromDeg);
+    let path = `${this.x(sx)} ${this.y(sy)} m`;
+    for (let i = 0; i < segs; i++) {
+      const a0 = ((fromDeg + i * step) * Math.PI) / 180;
+      const a1 = ((fromDeg + (i + 1) * step) * Math.PI) / 180;
+      const k = (4 / 3) * Math.tan((a1 - a0) / 4);
+      const p0 = [cx + r * Math.cos(a0), cy + r * Math.sin(a0)];
+      const p3 = [cx + r * Math.cos(a1), cy + r * Math.sin(a1)];
+      const p1 = [p0[0] - k * r * Math.sin(a0), p0[1] + k * r * Math.cos(a0)];
+      const p2 = [p3[0] + k * r * Math.sin(a1), p3[1] - k * r * Math.cos(a1)];
+      path += ` ${this.x(p1[0])} ${this.y(p1[1])} ${this.x(p2[0])} ${this.y(p2[1])} ${this.x(p3[0])} ${this.y(p3[1])} c`;
+    }
+    this.ops.push(path + ' S');
+    return this;
+  }
+
   strokeColor(gray: number): this {
     this.ops.push(`${n(gray)} G`);
     return this;

@@ -121,6 +121,30 @@ Zellenmitte, dort die Spitze in Laufrichtung; Außenkante der Spitze bündig mit
   Eigennamen und Abkürzungen tragen eine Kategorie (Stadt, Gewässer, Vorname, Land, Abk. …), die in der Leiste steht.
   Erzeugt mit `scripts/build-wordlist.py`, kleine Sperrliste `scripts/blocklist.txt`. Wird erst bei Bedarf geladen.
 
+### Lösungswort
+
+- Reiter „Lösungswort“ im Seitenpanel; Felder per **Alt + Klick** oder Modus **„Felder wählen“** (Klick = nächster
+  Lösungsbuchstabe, nochmal = entfernen). Reihenfolge = Nummer, mit ↑ ↓ änderbar.
+- Optional **Lösungswort vorgeben**: zeigt den nächsten gesuchten Buchstaben und umkreist passende Felder blau.
+- Darstellung wie im Druck: **Kreis mit Lücke rechts unten, Nummer in der Lücke**; optional **einfärben**
+  (Orange, Gelb, Hellblau, Grün, Grau – kein Rot).
+- Lösungszeile **unter dem Rätsel** („Lösungswort:“ + nummerierte Kästchen) oder **im Rätsel** (Beschriftungsfeld
+  wie „Wappen von …“ + Kästchen; an der Beschriftung verschiebbar) oder gar nicht.
+- Lösungsfelder wandern beim Verschieben ihrer Wörter mit; im PDF identisch dargestellt.
+
+### Fragevorschläge
+
+- Unter dem Frage-Feld, sobald das Wort vollständig ist: ★ eigene frühere Fragen (lokal gemerkt), Kategorie
+  (Stadt, Vorname, Fluss …), Synonyme/Oberbegriffe aus OpenThesaurus (ohne Vorschläge, die das Lösungswort enthalten).
+- Wurde ein neues Wort ohne Frage eingetippt, öffnet sich danach automatisch die Frage – mit Vorschlägen.
+- Daten: `data/synonyme.js` (OpenThesaurus, LGPL), erzeugt mit `scripts/build-thesaurus.py`, wird bei Bedarf geladen.
+
+### Silbentrennung
+
+- Fragetexte werden automatisch an Silbengrenzen getrennt (österr. Trennmuster `hyph_de_AT`, LGPL;
+  `data/trennung.js` aus `scripts/build-hyphen.py`). Kurze Wörter werden lieber leicht verkleinert als getrennt.
+  Eigene Trennstellen mit `|` haben Vorrang.
+
 ### Fragenliste
 
 - Ein-/ausklappbares Seitenpanel rechts (Icon in der Werkzeugleiste).
@@ -144,10 +168,9 @@ Nicht durch kräftiges Einfärben, **niemals rot**. Rahmen oder dezente Hinterle
 - **Wörterbuch verbessern**: Grundformen (Wiktionary), Eigennamen mit Kategorie (Wikidata: Flüsse, Orte …).
   Keine Kreuzworträtsel-Seiten auslesen.
 - **Engpässe** anzeigen (Felder, für die kaum noch Wörter passen).
-- **Lösungswort**: Buchstaben umkreist mit Zahl links oben, Lösungszeile; Lösungswort vorgeben oder frei markieren.
 - **Online lösen** im Browser.
 - **Teilen** per Link mit zufälliger ID (braucht kleines Backend).
-- Umschreibungs-Vorschläge (OpenThesaurus), eigene Themenlisten.
+- Eigene Themenlisten; genauere Eigennamen-Fragen (z. B. „Fluss in Tirol“) mit Wikidata.
 
 ## Technik
 

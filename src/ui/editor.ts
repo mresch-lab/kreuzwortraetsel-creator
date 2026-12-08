@@ -21,6 +21,9 @@ import {
   placeWithMerge,
   type MergeResult,
   wordBounds,
+  solutionLength,
+  solutionRowCells,
+  type Solution,
   wordLetters,
   isComplete,
   minFrame,
@@ -38,10 +41,12 @@ import {
 import { History } from '../core/history';
 import { clueOptions, extendRunShape, forcedClueCells, frameStats, isClosed, openRuns, type FrameStats, type Run } from '../core/analysis';
 import { collectLetters, isClip, makeClip, placeGroup, without, type Clip, type GroupResult } from '../core/group';
-import { CELL, fitClue, isSplit, wordIssues } from './layout';
+import { CELL, fitClue, isSplit, loadHyphenation, wordIssues } from './layout';
 import { LOCK_POS, frameHandles, gridPatternDefs, handlePos, renderWorld, type FrameBox, type FrameEdge, type Preview, type Proposal } from './render';
 import { Panel, type PanelHost } from './panel';
 import { SuggestBar, type SuggestState } from './suggest';
+import { SolutionPanel } from './solutionPanel';
+import { ClueSuggestions } from './clueSuggest';
 import { autoCellMm, buildPdf, downloadPdf, maxFitMm, printArea } from './pdf';
 import type { Entry as DictEntry } from '../core/dictionary';
 import { downloadPuzzle, loadPuzzle, loadSettings, readPuzzleFile, savePuzzle, saveSettings, type Settings } from './storage';
@@ -95,7 +100,8 @@ type Drag =
   | { kind: 'marquee'; a: { x: number; y: number }; b: { x: number; y: number }; start: Pos; half: 0 | 1; ids: Set<string> }
   | { kind: 'pan'; x: number; y: number; tx: number; ty: number }
   | { kind: 'length'; wordId: string; shape: WordShape | null; result: PlacementResult | null }
-  | { kind: 'frame'; edge: FrameEdge; frame: FrameBox };
+  | { kind: 'frame'; edge: FrameEdge; frame: FrameBox }
+  | { kind: 'solrow'; start: Pos; orig: Pos; ok: boolean; bad: Pos[] };
 
 /** Boolesche Einstellungen, die per Schalter (data-setting) geändert werden. */
 type BoolSetting = 'validate' | 'progress' | 'openRuns' | 'autoClue' | 'forced';
@@ -134,6 +140,11 @@ export class Editor implements PanelHost {
   /** Wort, für das Vorschläge trotz 0 bekannter Buchstaben angefordert wurden */
   private sugExpandedFor: string | null = null;
   private ghost: { pos: Pos; ch: string }[] = [];
+  private solPanel: SolutionPanel;
+  /** Modus „Felder wählen“ fürs Lösungswort */
+  private solPicking = false;
+  private solCandidates: Pos[] = [];
+  private clueSug: ClueSuggestions;
   private cursor: Pos | null = null;
   private entry: Entry | null = null;
   private drag: Drag | null = null;
@@ -161,6 +172,33 @@ export class Editor implements PanelHost {
     this.settings = loadSettings();
     this.el.svg.insertAdjacentHTML('afterbegin', gridPatternDefs());
     this.panel = new Panel(el.panel, this);
+    this.clueSug = new ClueSuggestions(() => {
+      const w = findWord(this.p, this.selWordId);
+      if (this.clueOpen && w) this.updateClueSugs(w);
+    });
+    this.el.clueEditor.querySelector('#clue-sugs')!.addEventListener('pointerdown', (e) => e.preventDefault());
+    this.el.clueEditor.querySelector('#clue-sugs')!.addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-text]');
+      if (!b) return;
+      this.el.clueInput.value = b.dataset.text!;
+      this.onClueInput();
+      // „…“ zum Weiterschreiben: Cursor davor setzen
+      const i = this.el.clueInput.value.indexOf('…');
+      if (i >= 0) this.el.clueInput.setSelectionRange(i, i + 1);
+      this.el.clueInput.focus();
+    });
+    this.solPanel = new SolutionPanel(el.panel, {
+      getPuzzle: () => this.p,
+      updateSolution: (fn, record) => this.updateSolution(fn, record),
+      enableSolution: (on) => this.enableSolution(on),
+      isPicking: () => this.solPicking,
+      setPicking: (on) => this.setPicking(on),
+      jumpToCell: (pos) => {
+        this.ensureVisibleCell(pos);
+        this.placeCursor(pos);
+      },
+      nextNeeded: () => this.nextNeeded(),
+    });
     this.suggest = new SuggestBar(el.suggest, {
       pick: (e) => this.pickSuggestion(e),
       hover: (e) => this.hoverSuggestion(e),
@@ -177,6 +215,7 @@ export class Editor implements PanelHost {
       this.fitView();
       this.render();
     });
+    loadHyphenation(() => this.render());
   }
 
   // =====================================================================
@@ -188,6 +227,8 @@ export class Editor implements PanelHost {
     if (!sel) this.setSingle(null);
     for (const id of [...this.selIds]) if (!findWord(this.p, id)) this.selIds.delete(id);
     if (this.selWordId) this.selIds.add(this.selWordId);
+    const nn = this.nextNeeded();
+    void nn;
     const sug = this.suggestState();
     if (!sug) this.ghost = [];
     const fixedKeys = new Set<string>();
@@ -243,6 +284,8 @@ export class Editor implements PanelHost {
       conflicts: mv ? mv.result!.conflicts : [],
       ghost: this.ghost,
       forced: this.forced,
+      solCandidates: this.solPicking ? this.solCandidates : [],
+      moveBadExtra: this.drag?.kind === 'solrow' ? this.drag.bad : [],
       marquee: mq
         ? { x: Math.min(mq.a.x, mq.b.x), y: Math.min(mq.a.y, mq.b.y), w: Math.abs(mq.a.x - mq.b.x), h: Math.abs(mq.a.y - mq.b.y) }
         : null,
@@ -260,6 +303,8 @@ export class Editor implements PanelHost {
     });
     this.applyTransform();
     this.updateProgress(stats);
+    this.solPanel.update();
+    this.el.canvas.classList.toggle('sol-picking', this.solPicking);
     this.suggest.update(sug);
     this.panel.update();
     this.updateChrome();
@@ -416,7 +461,13 @@ export class Editor implements PanelHost {
 
   private changed(): void {
     clearTimeout(this.saveTimer);
-    this.saveTimer = window.setTimeout(() => savePuzzle(this.p), 250);
+    this.saveTimer = window.setTimeout(() => {
+      savePuzzle(this.p);
+      // eigene Fragen für spätere Vorschläge merken
+      this.clueSug.remember(
+        this.p.words.filter((w) => w.text.trim() && isComplete(this.p, w)).map((w) => [wordLetters(this.p, w).join(''), w.text]),
+      );
+    }, 250);
     this.render();
   }
 
@@ -652,8 +703,21 @@ export class Editor implements PanelHost {
     if (this.entry) this.finishEntry();
 
     const info = buildIndex(this.p).get(posKey(cell));
+    // Lösungswort: Alt + Klick oder Modus „Felder wählen“
+    if (info && info.letterWords.length && (e.altKey || this.solPicking)) {
+      e.preventDefault();
+      this.toggleSolutionCell(cell);
+      return;
+    }
     if (info && info.letterWords.length) {
       this.placeCursor(cell);
+      return;
+    }
+    // Lösungsreihe im Rätsel an der Beschriftung verschieben
+    const inl = this.p.solution?.display === 'inline' ? this.p.solution.inline : undefined;
+    if (inl && inl.r === cell.r && inl.c === cell.c) {
+      this.drag = { kind: 'solrow', start: cell, orig: { ...inl }, ok: true, bad: [] };
+      svg.setPointerCapture(e.pointerId);
       return;
     }
     // Ziehen am Fragekästchen eines markierten Wortes = verschieben
@@ -703,6 +767,21 @@ export class Editor implements PanelHost {
     if (d.kind === 'marquee') {
       d.b = this.toWorld(e.clientX, e.clientY);
       d.ids = this.wordsInRect(d.a, d.b);
+      this.render();
+      return;
+    }
+    if (d.kind === 'solrow') {
+      const cell = this.toCell(e.clientX, e.clientY);
+      const pos = { r: d.orig.r + cell.r - d.start.r, c: d.orig.c + cell.c - d.start.c };
+      const s = this.p.solution!;
+      if (s.inline && s.inline.r === pos.r && s.inline.c === pos.c) return;
+      s.inline = pos;
+      d.bad = this.solRowConflicts();
+      d.ok = !d.bad.length;
+      if (!d.ok) {
+        this.el.status.textContent = 'Die Lösungsreihe braucht freie Felder';
+        this.el.status.classList.add('flash');
+      } else this.showHint('Loslassen, um die Lösungsreihe hier abzulegen');
       this.render();
       return;
     }
@@ -827,6 +906,21 @@ export class Editor implements PanelHost {
       this.panel.reveal(this.selWordId);
       return;
     }
+    if (d.kind === 'solrow') {
+      const s = this.p.solution!;
+      const target = { ...s.inline! };
+      s.inline = d.orig;
+      if (d.ok && (target.r !== d.orig.r || target.c !== d.orig.c)) {
+        this.history.record(this.p);
+        s.inline = target;
+        this.normalizeRect();
+        this.changed();
+      } else {
+        if (!d.ok) this.flash('Die Lösungsreihe braucht freie Felder – nicht verschoben');
+        this.render();
+      }
+      return;
+    }
     if (d.kind === 'move') {
       if (!d.result) {
         // reiner Klick auf ein markiertes Fragekästchen: nur dieses Wort auswählen
@@ -840,7 +934,9 @@ export class Editor implements PanelHost {
       }
       if (d.result.ok) {
         this.history.record(this.p);
+        const old = this.p;
         this.p = d.result.puzzle;
+        this.carrySolution(old, new Set(d.words.map((w) => w.id)), d.dr, d.dc);
         this.normalizeRect();
         this.showHint(SELECT_HINT);
         this.changed();
@@ -1106,9 +1202,133 @@ export class Editor implements PanelHost {
       return;
     }
     this.history.record(this.p);
+    const old = this.p;
     this.p = res.puzzle;
+    this.carrySolution(old, this.selIds, dr, dc);
     this.normalizeRect();
     this.changed();
+  }
+
+  // =====================================================================
+  // Lösungswort
+  // =====================================================================
+
+  /** Lösungsfelder, die nur zu verschobenen Wörtern gehören, wandern mit. */
+  private carrySolution(old: Puzzle, ids: Set<string>, dr: number, dc: number): void {
+    const s = old.solution;
+    if (!s || !this.p.solution) return;
+    const stay = new Set<string>();
+    const moved = new Set<string>();
+    for (const w of old.words) for (const c of wordCells(w)) (ids.has(w.id) ? moved : stay).add(posKey(c));
+    this.p.solution.cells = s.cells.map((c) =>
+      moved.has(posKey(c)) && !stay.has(posKey(c)) ? { r: c.r + dr, c: c.c + dc } : c,
+    );
+    pruneLetters(this.p);
+  }
+
+  private enableSolution(on: boolean): void {
+    this.history.record(this.p);
+    if (on) this.p.solution ??= { cells: [], display: 'below', label: 'Lösungswort:', color: null };
+    else {
+      delete this.p.solution;
+      this.solPicking = false;
+    }
+    this.solPanel.showTab('solution');
+    this.changed();
+  }
+
+  private updateSolution(fn: (s: Solution) => void, record = true): void {
+    if (!this.p.solution) return;
+    if (record) this.history.record(this.p);
+    const before = this.p.solution.display;
+    fn(this.p.solution);
+    const s = this.p.solution;
+    if (s.display === 'inline' && (!s.inline || before !== 'inline')) this.placeInlineRow();
+    if (s.display === 'inline' && s.label === 'Lösungswort:' && before !== 'inline') s.label = 'Lösung';
+    if (s.display === 'below' && !s.label.trim() && before !== 'below') s.label = 'Lösungswort:';
+    this.normalizeRect();
+    this.changed();
+  }
+
+  private setPicking(on: boolean): void {
+    if (on && !this.p.solution) this.enableSolution(true);
+    if (this.entry || this.clueOpen) this.finishEntry();
+    this.solPicking = on;
+    this.cursor = null;
+    if (on) this.showHint('Felder wählen: Klick auf Buchstabenfelder fügt sie als nächste Lösungsbuchstaben hinzu (nochmal klicken entfernt) · Esc: fertig', true);
+    else this.showHint(HINT, true);
+    this.render();
+  }
+
+  private toggleSolutionCell(cell: Pos): void {
+    this.history.record(this.p);
+    this.p.solution ??= { cells: [], display: 'below', label: 'Lösungswort:', color: null };
+    const s = this.p.solution;
+    const i = s.cells.findIndex((c) => c.r === cell.r && c.c === cell.c);
+    if (i >= 0) s.cells.splice(i, 1);
+    else s.cells.push(cell);
+    this.solPanel.showTab('solution');
+    this.changed();
+  }
+
+  /** Nächster gesuchter Buchstabe laut vorgegebenem Lösungswort (+ passende Felder). */
+  private nextNeeded(): { index: number; letter: string; candidates: number } | null {
+    this.solCandidates = [];
+    const s = this.p.solution;
+    if (!s?.target || s.cells.length >= s.target.length) return null;
+    const letter = s.target[s.cells.length];
+    const used = new Set(s.cells.map(posKey));
+    for (const [k, l] of Object.entries(this.p.letters)) {
+      if (l === letter && !used.has(k)) {
+        const [r, c] = k.split(',').map(Number);
+        this.solCandidates.push({ r, c });
+      }
+    }
+    return { index: s.cells.length, letter, candidates: this.solCandidates.length };
+  }
+
+  /** Felder der Lösungsreihe, die nicht frei sind. */
+  private solRowConflicts(): Pos[] {
+    const idx = buildIndex(this.p);
+    return solutionRowCells(this.p).filter((c) => {
+      const info = idx.get(posKey(c));
+      const blocked = !!info && (info.clueWords.length > 0 || info.letterWords.length > 0);
+      const outside = this.p.mode === 'rect' && !this.frameUnlocked && (c.r < 0 || c.c < 0);
+      return blocked || outside;
+    });
+  }
+
+  /** Lösungsreihe im Rätsel: erste freie Stelle von unten suchen, sonst unter den Rahmen. */
+  private placeInlineRow(): void {
+    const s = this.p.solution!;
+    const n = Math.max(1, solutionLength(s));
+    const idx = buildIndex(this.p);
+    const free = (r: number, c: number) => {
+      const info = idx.get(`${r},${c}`);
+      return !info || (!info.clueWords.length && !info.letterWords.length);
+    };
+    for (let r = this.p.frame.rows - 1; r >= 0; r--) {
+      for (let c = 0; c + n < this.p.frame.cols; c++) {
+        let ok = true;
+        for (let i = 0; i <= n && ok; i++) ok = free(r, c + i);
+        if (ok) {
+          s.inline = { r, c };
+          return;
+        }
+      }
+    }
+    s.inline = { r: this.p.frame.rows, c: 0 };
+  }
+
+  private ensureVisibleCell(pos: Pos): void {
+    const r = this.el.svg.getBoundingClientRect();
+    const size = CELL * this.view.s;
+    const x = pos.c * size + this.view.tx;
+    const y = pos.r * size + this.view.ty;
+    if (x >= 16 && y >= 16 && x + size <= r.width - 16 && y + size <= r.height - 16) return;
+    this.view.tx += r.width / 2 - (x + size / 2);
+    this.view.ty += r.height / 2 - (y + size / 2);
+    this.applyTransform();
   }
 
   private deleteWord(id: string): void {
@@ -1131,8 +1351,9 @@ export class Editor implements PanelHost {
     this.clueRecorded = !!this.entry?.isNew; // neues Wort: schon beim Anlegen gesichert
     ta.value = w.text;
     this.el.clueEditor.hidden = false;
-    this.positionClueEditor();
     this.updateClueHint(w);
+    this.updateClueSugs(w);
+    this.positionClueEditor();
     ta.focus();
     ta.select();
   }
@@ -1164,6 +1385,27 @@ export class Editor implements PanelHost {
     w.text = this.el.clueInput.value;
     this.updateClueHint(w);
     this.changed();
+  }
+
+  /** Fragevorschläge unter dem Frage-Feld (sobald das Wort vollständig ist). */
+  private updateClueSugs(w: Word): void {
+    const box = this.el.clueEditor.querySelector<HTMLElement>('#clue-sugs')!;
+    if (!isComplete(this.p, w)) {
+      box.innerHTML = '<span class="clue-sugs-note">Fragevorschläge erscheinen, sobald das Wort eingetragen ist</span>';
+      return;
+    }
+    const answer = wordLetters(this.p, w).join('');
+    this.suggest.ensureLoaded();
+    const cat = this.suggest.dict?.lookup(answer)?.category;
+    const list = this.clueSug.get(answer, cat, this.el.clueInput.value).slice(0, 12);
+    if (!list.length) {
+      box.innerHTML = this.clueSug.ready ? '<span class="clue-sugs-note">Keine Vorschläge für dieses Wort</span>' : '<span class="clue-sugs-note">Vorschläge werden geladen …</span>';
+      return;
+    }
+    const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+    box.innerHTML = list
+      .map((s) => `<button tabindex="-1" class="sug-${s.kind}" data-text="${esc(s.text)}" title="${s.kind === 'own' ? 'früher von dir verwendet' : s.kind === 'cat' ? 'Kategorie' : 'Synonym (OpenThesaurus)'}">${s.kind === 'own' ? '★ ' : ''}${esc(s.text)}</button>`)
+      .join('');
   }
 
   private updateClueHint(w: Word): void {
@@ -1237,11 +1479,17 @@ export class Editor implements PanelHost {
   private finishEntry(): void {
     if (this.clueOpen) this.closeClueEditor();
     const wasNew = !!this.entry?.isNew;
+    const w = findWord(this.p, this.entry?.wordId);
     this.entry = null;
     this.cursor = null;
     this.showHint();
     if (wasNew && this.autoClue()) this.changed();
     else this.render();
+    // Frage noch leer, Wort fertig → gleich zur Frage, jetzt mit Vorschlägen
+    if (wasNew && w && !w.text.trim() && isComplete(this.p, w)) {
+      this.setSingle(w.id);
+      this.openClueEditor(w);
+    }
   }
 
   /**
@@ -1418,6 +1666,10 @@ export class Editor implements PanelHost {
         this.spacePanned = false;
         this.el.canvas.classList.add('panning');
       }
+      return;
+    }
+    if (e.key === 'Escape' && this.solPicking) {
+      this.setPicking(false);
       return;
     }
     if (e.key === 'Escape') {

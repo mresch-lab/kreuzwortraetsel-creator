@@ -96,7 +96,7 @@ button { font: inherit; color: inherit; }
 }
 .workspace.panel-open .panel { width: var(--panel-w); }
 .panel > * { min-width: calc(var(--panel-w) - 1px); }
-.panel-head { display: flex; align-items: baseline; gap: 10px; padding: 16px 16px 4px; }
+.panel-head { display: flex; align-items: baseline; gap: 10px; padding: 10px 16px 2px; }
 .panel-head h2 { margin: 0; font-size: 15px; font-weight: 650; }
 .panel-count { font-size: 12px; color: var(--muted); }
 .panel-filter { display: flex; align-items: center; gap: 6px; padding: 4px 16px 10px; font-size: 12.5px; color: var(--muted); border-bottom: 1px solid var(--line); cursor: pointer; }
@@ -242,3 +242,50 @@ menu { display: flex; justify-content: flex-end; gap: 8px; padding: 0; margin: 1
 .with-unit { display: flex; align-items: center; gap: 8px; color: var(--ink); font-size: 14px; }
 .with-unit input { width: 90px; }
 #pdf-info .warn { color: var(--warn); }
+
+/* ===== Panel-Reiter ===== */
+.panel-tabs { display: flex; gap: 4px; padding: 10px 12px 0; border-bottom: 1px solid var(--line); }
+.ptab { border: none; background: none; padding: 8px 10px; font-size: 13.5px; font-weight: 600; color: var(--muted); cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.ptab.on { color: var(--ink); border-bottom-color: var(--ink); }
+.tab { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.tab[hidden] { display: none; }
+.tab-solution { overflow-y: auto; padding: 14px 16px 24px; }
+
+/* ===== Lösungswort ===== */
+.sol-enable { display: flex; align-items: center; gap: 9px; font-size: 13.5px; font-weight: 600; cursor: pointer; margin-bottom: 14px; }
+.sol-enable input { display: none; }
+.sol-enable input:checked + .switch { background: var(--accent); }
+.sol-enable input:checked + .switch::after { transform: translateX(12px); }
+.sol-body[hidden] { display: none; }
+.sol-word { display: flex; flex-wrap: wrap; gap: 3px; margin: 2px 0 8px; }
+.sol-word span { position: relative; width: 26px; height: 30px; border: 1px solid var(--ink); display: grid; place-items: center; font-weight: 700; font-size: 14px; background: #fff; }
+.sol-word span i { position: absolute; left: 2px; top: 0; font-size: 8.5px; font-style: normal; font-weight: 700; }
+.sol-word span.hint { color: #b4bac4; }
+.sol-next { font-size: 12.5px; color: var(--muted); margin: 0 0 10px; line-height: 1.45; }
+.sol-next b { color: var(--ink); }
+.sol-pick-row { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.sol-pick-row .btn.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.sol-tip { font-size: 11.5px; color: var(--muted); }
+.sol-list { list-style: none; margin: 0 0 14px; padding: 0; }
+.sol-list li { display: flex; align-items: center; gap: 8px; padding: 3px 4px; border-radius: 6px; font-size: 13px; }
+.sol-list li:hover { background: #f5f6f8; }
+.sol-list .num { width: 22px; font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; }
+.sol-list .let { font-weight: 700; width: 22px; cursor: pointer; }
+.sol-list .pos { color: var(--muted); font-size: 11.5px; flex: 1; cursor: pointer; }
+.sol-list button { border: none; background: none; cursor: pointer; color: var(--muted); padding: 2px 5px; border-radius: 4px; font-size: 13px; }
+.sol-list button:hover { background: #e9ecf0; color: var(--ink); }
+.sol-display { display: flex; flex-direction: column; gap: 4px; color: var(--ink); font-size: 13.5px; }
+.sol-display input { accent-color: var(--accent); margin-right: 5px; }
+.sol-colors { display: flex; gap: 6px; flex-wrap: wrap; }
+.sol-colors button { width: 28px; height: 28px; border-radius: 7px; border: 1px solid var(--line); cursor: pointer; position: relative; }
+.sol-colors button.on { outline: 2px solid var(--accent); outline-offset: 2px; }
+.sol-colors button.none { background: repeating-linear-gradient(45deg, #fff 0 5px, #eef0f3 5px 10px); }
+.canvas.sol-picking, .canvas.sol-picking[data-hover] { cursor: copy; }
+
+/* ===== Fragevorschläge im Frage-Feld ===== */
+.clue-sugs { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; max-height: 92px; overflow-y: auto; }
+.clue-sugs button { border: 1px solid var(--line); background: #f7f8fa; border-radius: 12px; padding: 2px 9px; font-size: 12px; cursor: pointer; color: #2b2f38; }
+.clue-sugs button:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.clue-sugs .sug-own { background: #fff8e6; border-color: #f0dca8; }
+.clue-sugs .sug-cat { background: #eef3ff; border-color: #d6e1ff; }
+.clue-sugs-note { font-size: 11.5px; color: var(--muted); }

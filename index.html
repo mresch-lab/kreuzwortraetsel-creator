@@ -132,18 +132,52 @@
       <div id="suggest" class="suggest" hidden></div>
       <div id="clue-editor" class="clue-editor" hidden>
         <textarea id="clue-input" rows="3" placeholder="Frage eingeben …" spellcheck="true"></textarea>
+        <div id="clue-sugs" class="clue-sugs"></div>
         <div id="clue-hint" class="clue-hint"></div>
       </div>
     </div>
 
     <aside id="panel" class="panel">
-      <div class="panel-head">
-        <h2>Fragen</h2>
-        <span class="panel-count"></span>
+      <div class="panel-tabs">
+        <button class="ptab on" data-tab="clues">Fragen</button>
+        <button class="ptab" data-tab="solution">Lösungswort</button>
       </div>
-      <label class="panel-filter"><input type="checkbox" id="only-incomplete" /> nur offene anzeigen</label>
-      <ul class="clue-list"></ul>
-      <p class="panel-empty"></p>
+      <section class="tab tab-clues">
+        <div class="panel-head">
+          <span class="panel-count"></span>
+        </div>
+        <label class="panel-filter"><input type="checkbox" id="only-incomplete" /> nur offene anzeigen</label>
+        <ul class="clue-list"></ul>
+        <p class="panel-empty"></p>
+      </section>
+      <section class="tab tab-solution" hidden>
+        <label class="sol-enable"><input type="checkbox" id="sol-enabled" /><span class="switch"></span>Lösungswort verwenden</label>
+        <div class="sol-body">
+          <label class="field">Lösungswort <small>(optional – hilft beim Finden passender Felder)</small>
+            <input id="sol-target" type="text" placeholder="z. B. Leinwand" spellcheck="false" />
+          </label>
+          <div id="sol-word" class="sol-word"></div>
+          <p id="sol-next" class="sol-next"></p>
+          <div class="sol-pick-row">
+            <button class="btn" id="sol-pick">Felder wählen</button>
+            <span class="sol-tip">oder Alt + Klick auf ein Buchstabenfeld</span>
+          </div>
+          <ol id="sol-list" class="sol-list"></ol>
+          <div class="field">Anzeige
+            <div class="sol-display">
+              <label><input type="radio" name="sol-display" value="below" /> unter dem Rätsel</label>
+              <label><input type="radio" name="sol-display" value="inline" /> im Rätsel</label>
+              <label><input type="radio" name="sol-display" value="none" /> nicht anzeigen</label>
+            </div>
+          </div>
+          <label class="field">Beschriftung
+            <input id="sol-label" type="text" placeholder="Lösungswort:" />
+          </label>
+          <div class="field">Lösungsfelder einfärben
+            <div id="sol-colors" class="sol-colors"></div>
+          </div>
+        </div>
+      </section>
     </aside>
   </main>
 
