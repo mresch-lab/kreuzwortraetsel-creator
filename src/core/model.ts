@@ -49,6 +49,11 @@ export interface Solution {
   color: string | null;
 }
 
+/** Darstellung von Sperrfeldern */
+export type BlockStyle = 'hatch' | 'black' | 'gray';
+/** Leere Felder automatisch füllen: nie, nur eingeschlossene Lücken, alle im Rätselbereich */
+export type FillMode = 'none' | 'holes' | 'all';
+
 export interface Puzzle {
   version: 1;
   mode: Mode;
@@ -59,6 +64,10 @@ export interface Puzzle {
   words: Word[];
   /** Buchstaben pro Feld, Schlüssel "r,c". Leere Felder haben keinen Eintrag. */
   letters: Record<string, string>;
+  /** Sperrfelder (Schlüssel "r,c"): leere Felder, die gefüllt gedruckt werden */
+  blocked?: string[];
+  /** Aussehen der Sperrfelder und automatisches Füllen leerer Felder */
+  fill?: { style: BlockStyle; auto: FillMode };
 }
 
 export type WordShape = Omit<Word, 'id' | 'text'> & { id?: string };
@@ -214,6 +223,12 @@ export function translate(p: Puzzle, dr: number, dc: number): void {
     letters[key(r + dr, c + dc)] = v;
   }
   p.letters = letters;
+  if (p.blocked) {
+    p.blocked = p.blocked.map((k) => {
+      const [r, c] = k.split(',').map(Number);
+      return key(r + dr, c + dc);
+    });
+  }
   if (p.solution) {
     p.solution.cells = p.solution.cells.map((c) => ({ r: c.r + dr, c: c.c + dc }));
     if (p.solution.inline) p.solution.inline = { r: p.solution.inline.r + dr, c: p.solution.inline.c + dc };
@@ -471,13 +486,15 @@ export function wordBounds(p: Puzzle): Bounds | null {
 /** Umfasst Rahmen und alle Felder. */
 export function contentBounds(p: Puzzle): Bounds {
   const b: Bounds = { minR: 0, minC: 0, maxR: p.frame.rows - 1, maxC: p.frame.cols - 1 };
-  for (const w of p.words) {
-    for (const c of [w.clue, ...wordCells(w)]) {
-      b.minR = Math.min(b.minR, c.r);
-      b.maxR = Math.max(b.maxR, c.r);
-      b.minC = Math.min(b.minC, c.c);
-      b.maxC = Math.max(b.maxC, c.c);
-    }
+  const blocked = (p.blocked ?? []).map((k) => {
+    const [r, c] = k.split(',').map(Number);
+    return { r, c };
+  });
+  for (const c of [...p.words.flatMap((w) => [w.clue, ...wordCells(w)]), ...blocked]) {
+    b.minR = Math.min(b.minR, c.r);
+    b.maxR = Math.max(b.maxR, c.r);
+    b.minC = Math.min(b.minC, c.c);
+    b.maxC = Math.max(b.maxC, c.c);
   }
   return b;
 }

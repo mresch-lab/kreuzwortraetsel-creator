@@ -1,7 +1,8 @@
 /**
  * PDF-Export (A4, fixe Millimeter-Maße): Rätselseite und/oder Lösungsseite in einer Datei.
  */
-import { buildIndex, isStraight, solutionLength, solutionRowCells, startPos, wordBounds, wordsAtClue, type Puzzle, type Word } from '../core/model';
+import { buildIndex, isStraight, solutionLength, startPos, wordsAtClue, type BlockStyle, type Puzzle, type Word } from '../core/model';
+import { filledCells, fillOf, puzzleArea } from '../core/fill';
 import { plainText } from '../core/textfit';
 import { A4, PdfDocument, type PdfPage } from '../core/pdfwriter';
 import { CELL, SOL, clueTextBox, fitClueWith, solutionRowLayout } from './layout';
@@ -17,6 +18,9 @@ export const PDF = {
   frameLine: 0.6, // Linienstärke Außenrahmen (Rechteck-Rätsel)
   clueScale: 0.82, // Helvetica schmal gezogen ≈ Arial Narrow
   letterSize: 20, // Buchstaben im Lösungsblatt (Zeichen-Einheiten, Feld = 40)
+  hatchLines: 5, // Schraffur-Linien pro Feld (Sperrfelder)
+  hatchLine: 0.18, // Linienstärke Schraffur
+  blockGray: 0.78, // Grauwert für graue Sperrfelder (0 = schwarz, 1 = weiß)
 };
 
 export interface PdfOptions {
@@ -34,19 +38,11 @@ interface Area {
   cols: number;
 }
 
-/** Bereich, der gedruckt wird: Rahmen (Rechteck) bzw. alle Wörter (frei). */
+/** Bereich, der gedruckt wird: Rahmen (Rechteck) bzw. alle Felder (frei). */
 export function printArea(p: Puzzle): Area {
-  const b = wordBounds(p);
-  if (p.mode === 'rect' || !b) return { minR: 0, minC: 0, rows: p.frame.rows, cols: p.frame.cols };
-  // freies Rätsel: Lösungsreihe im Rätsel mit einbeziehen
-  let { minR, minC, maxR, maxC } = b;
-  for (const c of solutionRowCells(p)) {
-    minR = Math.min(minR, c.r);
-    minC = Math.min(minC, c.c);
-    maxR = Math.max(maxR, c.r);
-    maxC = Math.max(maxC, c.c);
-  }
-  return { minR, minC, rows: maxR - minR + 1, cols: maxC - minC + 1 };
+  const b = puzzleArea(p);
+  if (!b) return { minR: 0, minC: 0, rows: p.frame.rows, cols: p.frame.cols };
+  return { minR: b.minR, minC: b.minC, rows: b.maxR - b.minR + 1, cols: b.maxC - b.minC + 1 };
 }
 
 /** Größte Feldgröße, bei der das Rätsel noch auf die A4-Seite passt. */
@@ -116,6 +112,11 @@ function drawPage(pg: PdfPage, p: Puzzle, o: PdfOptions, cell: number, solution:
       pg.fillColor(0).text(X(c * CELL + CELL / 2 - w / 2), Y(r * CELL + CELL / 2 + size * 0.36), ch, 'bold', size * k);
     }
   }
+
+  // Sperrfelder
+  const style = fillOf(p).style;
+  for (const f of filledCells(p)) drawBlock(pg, X(f.c * CELL), Y(f.r * CELL), cell, style);
+  pg.fillColor(0).strokeColor(0).lineWidth(PDF.gridLine);
 
   // Lösungsfelder: einfärben, Kreis mit Lücke, Nummer
   const sol = p.solution;
@@ -188,6 +189,21 @@ function drawPage(pg: PdfPage, p: Puzzle, o: PdfOptions, cell: number, solution:
   if (p.mode === 'rect') {
     pg.lineWidth(PDF.frameLine).strokeColor(0).rect(ox, oy, a.cols * cell, a.rows * cell, 'stroke');
   }
+}
+
+/** Ein Sperrfeld: schraffiert (/), schwarz oder grau. */
+function drawBlock(pg: PdfPage, x: number, y: number, s: number, style: BlockStyle): void {
+  pg.strokeColor(0).lineWidth(PDF.gridLine);
+  if (style === 'black') return void pg.fillColor(0).rect(x, y, s, s, 'both');
+  if (style === 'gray') return void pg.fillColor(PDF.blockGray).rect(x, y, s, s, 'both');
+  pg.fillColor(1).rect(x, y, s, s, 'both');
+  pg.lineWidth(PDF.hatchLine);
+  const step = s / PDF.hatchLines;
+  for (let i = 1; i < 2 * PDF.hatchLines; i++) {
+    const t = i * step;
+    pg.line(x + Math.min(t, s), y + Math.max(0, t - s), x + Math.max(0, t - s), y + Math.min(t, s));
+  }
+  pg.lineWidth(PDF.gridLine);
 }
 
 /** Lösungszeile: unter dem Rätsel oder im Rätsel. */

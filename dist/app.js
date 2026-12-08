@@ -111,6 +111,12 @@
       letters[key(r + dr, c + dc)] = v;
     }
     p.letters = letters;
+    if (p.blocked) {
+      p.blocked = p.blocked.map((k) => {
+        const [r, c] = k.split(",").map(Number);
+        return key(r + dr, c + dc);
+      });
+    }
     if (p.solution) {
       p.solution.cells = p.solution.cells.map((c) => ({ r: c.r + dr, c: c.c + dc }));
       if (p.solution.inline) p.solution.inline = { r: p.solution.inline.r + dr, c: p.solution.inline.c + dc };
@@ -287,13 +293,15 @@
   }
   function contentBounds(p) {
     const b = { minR: 0, minC: 0, maxR: p.frame.rows - 1, maxC: p.frame.cols - 1 };
-    for (const w of p.words) {
-      for (const c of [w.clue, ...wordCells(w)]) {
-        b.minR = Math.min(b.minR, c.r);
-        b.maxR = Math.max(b.maxR, c.r);
-        b.minC = Math.min(b.minC, c.c);
-        b.maxC = Math.max(b.maxC, c.c);
-      }
+    const blocked = (p.blocked ?? []).map((k) => {
+      const [r, c] = k.split(",").map(Number);
+      return { r, c };
+    });
+    for (const c of [...p.words.flatMap((w) => [w.clue, ...wordCells(w)]), ...blocked]) {
+      b.minR = Math.min(b.minR, c.r);
+      b.maxR = Math.max(b.maxR, c.r);
+      b.minC = Math.min(b.minC, c.c);
+      b.maxC = Math.max(b.maxC, c.c);
     }
     return b;
   }
@@ -345,6 +353,91 @@
     }
   };
 
+  // src/core/fill.ts
+  var DEFAULT_FILL = { style: "hatch", auto: "none" };
+  var fillOf = (p) => p.fill ?? DEFAULT_FILL;
+  function occupiedKeys(p) {
+    const s = /* @__PURE__ */ new Set();
+    for (const [k, info] of buildIndex(p)) if (info.clueWords.length || info.letterWords.length) s.add(k);
+    for (const c of solutionRowCells(p)) s.add(key(c.r, c.c));
+    return s;
+  }
+  function puzzleArea(p) {
+    if (p.mode === "rect") return { minR: 0, minC: 0, maxR: p.frame.rows - 1, maxC: p.frame.cols - 1 };
+    const b = wordBounds(p);
+    const cells = [...solutionRowCells(p), ...(p.blocked ?? []).map(toPos)];
+    if (!b && !cells.length) return null;
+    const a = b ? { ...b } : { minR: cells[0].r, minC: cells[0].c, maxR: cells[0].r, maxC: cells[0].c };
+    for (const c of cells) {
+      a.minR = Math.min(a.minR, c.r);
+      a.minC = Math.min(a.minC, c.c);
+      a.maxR = Math.max(a.maxR, c.r);
+      a.maxC = Math.max(a.maxC, c.c);
+    }
+    return a;
+  }
+  var toPos = (k) => {
+    const [r, c] = k.split(",").map(Number);
+    return { r, c };
+  };
+  function explicitBlocked(p) {
+    const occ = occupiedKeys(p);
+    const a = p.mode === "rect" ? puzzleArea(p) : null;
+    return new Set(
+      (p.blocked ?? []).filter((k) => {
+        const { r, c } = toPos(k);
+        return !occ.has(k) && (!a || r >= a.minR && r <= a.maxR && c >= a.minC && c <= a.maxC);
+      })
+    );
+  }
+  function autoFilled(p, mode = fillOf(p).auto) {
+    const out = /* @__PURE__ */ new Set();
+    const a = puzzleArea(p);
+    if (mode === "none" || !a) return out;
+    const occ = occupiedKeys(p);
+    const blocked = new Set(p.blocked ?? []);
+    const empty = (r, c) => !occ.has(key(r, c)) && !blocked.has(key(r, c));
+    if (mode === "all" || p.mode === "rect") {
+      for (let r = a.minR; r <= a.maxR; r++) for (let c = a.minC; c <= a.maxC; c++) if (empty(r, c)) out.add(key(r, c));
+      return out;
+    }
+    const inside = (r, c) => r >= a.minR - 1 && r <= a.maxR + 1 && c >= a.minC - 1 && c <= a.maxC + 1;
+    const seen = /* @__PURE__ */ new Set();
+    const stack = [];
+    for (let r = a.minR - 1; r <= a.maxR + 1; r++) {
+      stack.push({ r, c: a.minC - 1 }, { r, c: a.maxC + 1 });
+    }
+    for (let c = a.minC; c <= a.maxC; c++) stack.push({ r: a.minR - 1, c }, { r: a.maxR + 1, c });
+    while (stack.length) {
+      const { r, c } = stack.pop();
+      const k = key(r, c);
+      if (seen.has(k) || !inside(r, c) || !empty(r, c)) continue;
+      seen.add(k);
+      stack.push({ r: r + 1, c }, { r: r - 1, c }, { r, c: c + 1 }, { r, c: c - 1 });
+    }
+    for (let r = a.minR; r <= a.maxR; r++) {
+      for (let c = a.minC; c <= a.maxC; c++) if (empty(r, c) && !seen.has(key(r, c))) out.add(key(r, c));
+    }
+    return out;
+  }
+  function filledCells(p) {
+    return [...explicitBlocked(p), ...autoFilled(p)].map(toPos);
+  }
+  function pruneBlocked(p) {
+    if (!p.blocked) return;
+    const occ = occupiedKeys(p);
+    p.blocked = p.blocked.filter((k) => !occ.has(k));
+    if (!p.blocked.length) delete p.blocked;
+  }
+  function toggleBlocked(p, pos) {
+    const k = key(pos.r, pos.c);
+    const list = p.blocked ?? [];
+    const on = !list.includes(k);
+    p.blocked = on ? [...list, k] : list.filter((x) => x !== k);
+    if (!p.blocked.length) delete p.blocked;
+    return on;
+  }
+
   // src/core/analysis.ts
   function openRuns(p) {
     const idx = buildIndex(p);
@@ -381,7 +474,7 @@
   }
   function frameStats(p) {
     const idx = buildIndex(p);
-    const solRow = new Set(solutionRowCells(p).map(posKey));
+    const solRow = /* @__PURE__ */ new Set([...solutionRowCells(p).map(posKey), ...p.blocked ?? []]);
     const holes = [];
     let filled = 0;
     let letters = 0;
@@ -404,8 +497,10 @@
     const [dr, dc] = run.dir === "across" ? [0, 1] : [1, 0];
     const first = run.cells[0];
     const last = run.cells[run.cells.length - 1];
+    const blocked = new Set(p.blocked ?? []);
     const free = (pos) => {
       if (p.mode === "rect" && !inFrame(p, pos)) return false;
+      if (blocked.has(posKey(pos))) return false;
       const info = idx.get(posKey(pos));
       return !info || info.clueWords.length === 0 && info.letterWords.length === 0;
     };
@@ -430,7 +525,7 @@
     const idx = buildIndex(p);
     const isLetter = (r, c) => (idx.get(key(r, c))?.letterWords.length ?? 0) > 0;
     const out = [];
-    const solRow = new Set(solutionRowCells(p).map(posKey));
+    const solRow = /* @__PURE__ */ new Set([...solutionRowCells(p).map(posKey), ...p.blocked ?? []]);
     for (let r = 0; r < p.frame.rows; r++) {
       for (let c = 0; c < p.frame.cols; c++) {
         const info = idx.get(key(r, c));
@@ -909,8 +1004,15 @@
     accentCursor: "rgba(47,107,255,0.26)",
     fixed: "rgba(22,24,29,0.07)",
     warn: "#e0a100",
-    warnSoft: "rgba(224,161,0,0.18)"
+    warnSoft: "rgba(224,161,0,0.18)",
+    blockBlack: "#16181d",
+    // Sperrfeld schwarz
+    blockGray: "#c7cbd2",
+    // Sperrfeld grau
+    hatch: "#16181d"
+    // Schraffur-Linien
   };
+  var HATCH_STEP = 8;
   var LETTER_SIZE = 22;
   var LETTER_BASELINE = LETTER_SIZE * 0.36;
   var PAD = 6;
@@ -930,6 +1032,8 @@
     out.push(`<rect x="0" y="0" width="${p.frame.cols * CELL}" height="${p.frame.rows * CELL}" fill="#ffffff"/>`);
     out.push(`<rect x="${gx}" y="${gy}" width="${gw}" height="${gh}" fill="url(#grid)" />`);
     if (inp.holes) for (const h of inp.holes) out.push(rect(h.r, h.c, `fill="url(#holes)"`));
+    const blockFill = { hatch: "url(#blockHatch)", black: COLOR.blockBlack, gray: COLOR.blockGray }[fillOf(p).style];
+    for (const f of filledCells(p)) out.push(rect(f.r, f.c, `fill="${blockFill}" stroke="${COLOR.ink}" stroke-width="1" class="blocked"`));
     for (const f of inp.forced) {
       const x = f.c * CELL;
       const y = f.r * CELL;
@@ -1243,7 +1347,7 @@
     return w.dir === "across" ? { x: (last.c + 1) * CELL, y: last.r * CELL + CELL / 2 } : { x: last.c * CELL + CELL / 2, y: (last.r + 1) * CELL };
   }
   function gridPatternDefs() {
-    return `<defs><pattern id="grid" width="${CELL}" height="${CELL}" patternUnits="userSpaceOnUse"><path d="M ${CELL} 0 L 0 0 0 ${CELL}" fill="none" stroke="${COLOR.gridLine}" stroke-width="1"/></pattern><pattern id="forcedSoft" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#8a909c"/><line x1="0" y1="0" x2="0" y2="6" stroke="#6b7280" stroke-width="3"/></pattern><pattern id="forced" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#3a3f4b"/><line x1="0" y1="0" x2="0" y2="6" stroke="#16181d" stroke-width="3"/></pattern><pattern id="holes" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="8" stroke="rgba(22,24,29,0.07)" stroke-width="2.5"/></pattern></defs>`;
+    return `<defs><pattern id="grid" width="${CELL}" height="${CELL}" patternUnits="userSpaceOnUse"><path d="M ${CELL} 0 L 0 0 0 ${CELL}" fill="none" stroke="${COLOR.gridLine}" stroke-width="1"/></pattern><pattern id="forcedSoft" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#8a909c"/><line x1="0" y1="0" x2="0" y2="6" stroke="#6b7280" stroke-width="3"/></pattern><pattern id="forced" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#3a3f4b"/><line x1="0" y1="0" x2="0" y2="6" stroke="#16181d" stroke-width="3"/></pattern><pattern id="blockHatch" width="${HATCH_STEP}" height="${HATCH_STEP}" patternUnits="userSpaceOnUse"><rect width="${HATCH_STEP}" height="${HATCH_STEP}" fill="#fff"/><path d="M0 ${HATCH_STEP} L${HATCH_STEP} 0 M-2 2 L2 -2 M${HATCH_STEP - 2} ${HATCH_STEP + 2} L${HATCH_STEP + 2} ${HATCH_STEP - 2}" stroke="${COLOR.hatch}" stroke-width="0.9"/></pattern><pattern id="holes" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="8" stroke="rgba(22,24,29,0.07)" stroke-width="2.5"/></pattern></defs>`;
   }
 
   // src/ui/panel.ts
@@ -2124,20 +2228,19 @@ ${xref}
     // Linienstärke Außenrahmen (Rechteck-Rätsel)
     clueScale: 0.82,
     // Helvetica schmal gezogen ≈ Arial Narrow
-    letterSize: 20
+    letterSize: 20,
     // Buchstaben im Lösungsblatt (Zeichen-Einheiten, Feld = 40)
+    hatchLines: 5,
+    // Schraffur-Linien pro Feld (Sperrfelder)
+    hatchLine: 0.18,
+    // Linienstärke Schraffur
+    blockGray: 0.78
+    // Grauwert für graue Sperrfelder (0 = schwarz, 1 = weiß)
   };
   function printArea(p) {
-    const b = wordBounds(p);
-    if (p.mode === "rect" || !b) return { minR: 0, minC: 0, rows: p.frame.rows, cols: p.frame.cols };
-    let { minR, minC, maxR, maxC } = b;
-    for (const c of solutionRowCells(p)) {
-      minR = Math.min(minR, c.r);
-      minC = Math.min(minC, c.c);
-      maxR = Math.max(maxR, c.r);
-      maxC = Math.max(maxC, c.c);
-    }
-    return { minR, minC, rows: maxR - minR + 1, cols: maxC - minC + 1 };
+    const b = puzzleArea(p);
+    if (!b) return { minR: 0, minC: 0, rows: p.frame.rows, cols: p.frame.cols };
+    return { minR: b.minR, minC: b.minC, rows: b.maxR - b.minR + 1, cols: b.maxC - b.minC + 1 };
   }
   function maxFitMm(p, _withTitle = true) {
     const a = printArea(p);
@@ -2192,6 +2295,9 @@ ${xref}
         pg.fillColor(0).text(X(c * CELL + CELL / 2 - w / 2), Y(r * CELL + CELL / 2 + size * 0.36), ch, "bold", size * k);
       }
     }
+    const style = fillOf(p).style;
+    for (const f of filledCells(p)) drawBlock(pg, X(f.c * CELL), Y(f.r * CELL), cell, style);
+    pg.fillColor(0).strokeColor(0).lineWidth(PDF.gridLine);
     const sol = p.solution;
     if (sol) {
       sol.cells.forEach((c, i) => {
@@ -2256,6 +2362,19 @@ ${xref}
     if (p.mode === "rect") {
       pg.lineWidth(PDF.frameLine).strokeColor(0).rect(ox, oy, a.cols * cell, a.rows * cell, "stroke");
     }
+  }
+  function drawBlock(pg, x, y, s, style) {
+    pg.strokeColor(0).lineWidth(PDF.gridLine);
+    if (style === "black") return void pg.fillColor(0).rect(x, y, s, s, "both");
+    if (style === "gray") return void pg.fillColor(PDF.blockGray).rect(x, y, s, s, "both");
+    pg.fillColor(1).rect(x, y, s, s, "both");
+    pg.lineWidth(PDF.hatchLine);
+    const step = s / PDF.hatchLines;
+    for (let i = 1; i < 2 * PDF.hatchLines; i++) {
+      const t = i * step;
+      pg.line(x + Math.min(t, s), y + Math.max(0, t - s), x + Math.max(0, t - s), y + Math.min(t, s));
+    }
+    pg.lineWidth(PDF.gridLine);
   }
   function drawSolutionRow(pg, p, a, X, Y, k, cell, solution) {
     const row = solutionRowLayout(p, a.minC * CELL, (a.minR + a.rows) * CELL);
@@ -2399,7 +2518,7 @@ ${xref}
   var ZOOM_MAX = 5;
   var LETTER_HINT = "Buchstaben tippen \xB7 Leertaste/Tab: Feld \xFCberspringen \xB7 Shift+Tab: zur\xFCck \xB7 Enter: fertig \xB7 Esc: Wort verwerfen";
   var SELECT_HINT = "Am markierten Fragek\xE4stchen ziehen oder Pfeiltasten: verschieben \xB7 Entf: l\xF6schen \xB7 Strg + C / X / V \xB7 Esc: Auswahl aufheben";
-  var HINT = "Ziehen: Wort anlegen \xB7 Klick auf Fragek\xE4stchen: ausw\xE4hlen \xB7 Doppelklick: Frage bearbeiten \xB7 Leertaste + Ziehen: verschieben \xB7 Strg + Mausrad: zoomen";
+  var HINT = "Ziehen: Wort anlegen \xB7 Klick auf Fragek\xE4stchen: ausw\xE4hlen \xB7 Doppelklick: Frage bearbeiten \xB7 Doppelklick auf leeres Feld: sperren \xB7 Leertaste + Ziehen: verschieben \xB7 Strg + Mausrad: zoomen";
   var Editor = class {
     constructor(el) {
       this.el = el;
@@ -2737,6 +2856,10 @@ ${xref}
       q("mode-free").classList.toggle("on", this.p.mode === "free");
       q("mode-rect").classList.toggle("on", this.p.mode === "rect");
       this.el.helpersMenu.classList.toggle("free-mode", this.p.mode === "free");
+      const fill = fillOf(this.p);
+      this.fillMenu.querySelectorAll("[data-fill-style]").forEach((b) => b.classList.toggle("on", b.dataset.fillStyle === fill.style));
+      this.fillMenu.querySelectorAll('input[name="fill-auto"]').forEach((r) => r.checked = r.value === fill.auto);
+      this.fillMenu.classList.toggle("rect-mode", this.p.mode === "rect");
       q("undo").disabled = !this.history.canUndo;
       q("redo").disabled = !this.history.canRedo;
       q("delete").disabled = this.selIds.size === 0;
@@ -2744,7 +2867,35 @@ ${xref}
       const open = this.settings.validate ? this.p.words.filter((w) => wordIssues(this.p, w).length).length : 0;
       this.el.stats.textContent = `${n2} ${n2 === 1 ? "Wort" : "W\xF6rter"}${this.settings.validate && open ? ` \xB7 ${open} mit Hinweisen` : ""} \xB7 Rahmen ${this.p.frame.cols} \xD7 ${this.p.frame.rows}`;
     }
+    get fillMenu() {
+      return document.getElementById("fill-menu");
+    }
+    setFill(part) {
+      const cur = fillOf(this.p);
+      const next = { ...cur, ...part };
+      if (next.style === cur.style && next.auto === cur.auto) return;
+      this.history.record(this.p);
+      this.p.fill = next;
+      this.changed();
+    }
+    /** Doppelklick auf ein leeres Feld: Sperrfeld setzen bzw. wieder freigeben. */
+    toggleBlock(pos) {
+      if (this.p.mode === "rect" && !inFrame(this.p, pos)) {
+        this.flash("Sperrfelder gibt es nur innerhalb des Rahmens");
+        return;
+      }
+      const k = posKey(pos);
+      if (!explicitBlocked(this.p).has(k) && autoFilled(this.p).has(k)) {
+        this.flash("Dieses Feld wird schon automatisch gef\xFCllt (Men\xFC \u201ELeerfelder\u201C)");
+        return;
+      }
+      this.history.record(this.p);
+      const on = toggleBlocked(this.p, pos);
+      this.flash(on ? "Feld gesperrt \u2013 wird gef\xFCllt gedruckt. Doppelklick gibt es wieder frei." : "Sperrfeld aufgehoben", 3500);
+      this.changed();
+    }
     changed() {
+      pruneBlocked(this.p);
       clearTimeout(this.saveTimer);
       this.saveTimer = window.setTimeout(() => {
         savePuzzle(this.p);
@@ -2890,9 +3041,16 @@ ${xref}
         })
       );
       this.el.fileInput.addEventListener("change", () => this.importFile());
+      this.fillMenu.querySelectorAll("[data-fill-style]").forEach(
+        (b) => b.addEventListener("click", () => this.setFill({ style: b.dataset.fillStyle }))
+      );
+      this.fillMenu.querySelectorAll('input[name="fill-auto"]').forEach(
+        (r) => r.addEventListener("change", () => r.checked && this.setFill({ auto: r.value }))
+      );
       document.addEventListener("pointerdown", (e) => {
-        const wrap = this.el.helpersMenu.parentElement;
-        if (!this.el.helpersMenu.hidden && !wrap.contains(e.target)) this.el.helpersMenu.hidden = true;
+        for (const m of [this.el.helpersMenu, this.fillMenu]) {
+          if (!m.hidden && !m.parentElement.contains(e.target)) m.hidden = true;
+        }
       });
     }
     onPointerDown(e) {
@@ -3230,7 +3388,12 @@ ${xref}
           if (isDouble && w) this.openClueEditor(w);
         } else {
           const prop = d.run && this.proposals.find((x) => x.run === d.run);
-          if (prop && prop.option) this.createWord(prop.option);
+          const now = performance.now();
+          const id = `cell:${posKey(d.start)}`;
+          const isDouble = this.lastClick?.id === id && now - this.lastClick.t < 450;
+          this.lastClick = { id, t: now };
+          if (isDouble) this.toggleBlock(d.start);
+          else if (prop && prop.option) this.createWord(prop.option);
           else this.select(null);
         }
         return;
@@ -3291,6 +3454,9 @@ ${xref}
         this.showHint(
           fc.hard ? "Hier geh\xF6rt eine Frage hin, sonst bekommt eine Buchstabenreihe keine \u2013 von hier aus ziehen, um sie anzulegen" : "Hier geh\xF6rt ein Fragek\xE4stchen hin \u2013 au\xDFer du verl\xE4ngerst das angrenzende Wort (Anfasser am Wortende); es w\xE4chst dann mit"
         );
+        this.forcedHover = true;
+      } else if (explicitBlocked(this.p).has(posKey(cell))) {
+        this.showHint("Sperrfeld \xB7 Doppelklick: wieder freigeben \xB7 Ziehen: Wort dar\xFCber anlegen (hebt die Sperre auf)");
         this.forcedHover = true;
       } else if (this.forcedHover) {
         this.forcedHover = false;
@@ -4000,6 +4166,11 @@ ${xref}
           break;
         case "helpers":
           this.el.helpersMenu.hidden = !this.el.helpersMenu.hidden;
+          this.fillMenu.hidden = true;
+          break;
+        case "fillmenu":
+          this.fillMenu.hidden = !this.fillMenu.hidden;
+          this.el.helpersMenu.hidden = true;
           break;
         case "frame":
           this.openSizeDialog("frame");
@@ -4093,7 +4264,9 @@ ${xref}
         this.history.record(this.p);
         if (mode === "new") {
           const kind = d.querySelector('input[name="kind"]:checked')?.value ?? "rect";
+          const fill = this.p.fill;
           this.p = newPuzzle(r, c, kind);
+          if (fill) this.p.fill = { ...fill };
           this.setSingle(null);
           this.cursor = null;
         } else {
@@ -4146,6 +4319,7 @@ ${xref}
           const res = generate(items, 1500);
           if (!res) return;
           this.history.record(this.p);
+          if (this.p.fill) res.puzzle.fill = { ...this.p.fill };
           this.p = res.puzzle;
           this.setSingle(null);
           this.cursor = null;

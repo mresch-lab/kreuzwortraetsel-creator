@@ -175,6 +175,19 @@ technisch nicht geht (z. B. ein Wort quer durch ein Fragekästchen). Neue Rätse
 Als Fehler gelten: Wörter mit weniger als 2 Buchstaben, unvollständige Wörter, fehlende Fragen,
 Fragetext passt nicht ins Kästchen. **Kein** Fehler: Buchstaben, die nur zu einem Wort gehören.
 
+### Leerfelder (Sperrfelder)
+
+Leere Felder mitten im Rätsel (z. B. direkt nach einem Wortende) wirken im Druck wie Buchstabenfelder.
+Deshalb können sie gefüllt werden – schraffiert (Standard), schwarz oder grau, Menü „Leerfelder“:
+
+- **Einzeln:** Doppelklick auf ein leeres Feld sperrt es, nochmal Doppelklick gibt es frei.
+  Ein Wort darüber hebt die Sperre ohne Nachfrage auf (kein Zwang).
+- **Automatisch:** „Lücken im Rätsel“ füllt eingeschlossene leere Felder (von außen nicht erreichbar,
+  der Rand bleibt frei); „Ganze Fläche“ füllt alle leeren Felder im Rätselrechteck. Im Rechteck-Modus
+  füllen beide alle leeren Felder im Rahmen.
+- Die Einstellung gehört zum Rätsel (wird mitgespeichert) und wird für neue/generierte Rätsel übernommen.
+- Sperrfelder zählen bei den Rechteck-Hilfen als „kein Buchstabe“ (kein Loch, kein Pflicht-Fragekästchen).
+
 ### Markierungen
 
 Nicht durch kräftiges Einfärben, **niemals rot**. Rahmen oder dezente Hinterlegung.

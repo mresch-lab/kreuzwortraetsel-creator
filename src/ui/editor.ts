@@ -27,10 +27,13 @@ import {
   wordLetters,
   isComplete,
   minFrame,
+  inFrame,
   translate,
   FRAME_FIXED_MSG,
   type Frame,
   type Mode,
+  type BlockStyle,
+  type FillMode,
   type PlacementResult,
   type Pos,
   type Puzzle,
@@ -39,6 +42,7 @@ import {
   type WordShape,
 } from '../core/model';
 import { History } from '../core/history';
+import { autoFilled, explicitBlocked, fillOf, pruneBlocked, toggleBlocked } from '../core/fill';
 import { clueOptions, extendRunShape, forcedClueCells, frameStats, isClosed, openRuns, type ForcedCell, type FrameStats, type Run } from '../core/analysis';
 import { collectLetters, isClip, makeClip, placeGroup, without, type Clip, type GroupResult } from '../core/group';
 import { CELL, fitClue, isSplit, loadHyphenation, wordIssues } from './layout';
@@ -61,7 +65,7 @@ const ZOOM_MAX = 5;
 const LETTER_HINT = 'Buchstaben tippen · Leertaste/Tab: Feld überspringen · Shift+Tab: zurück · Enter: fertig · Esc: Wort verwerfen';
 const SELECT_HINT = 'Am markierten Fragekästchen ziehen oder Pfeiltasten: verschieben · Entf: löschen · Strg + C / X / V · Esc: Auswahl aufheben';
 const HINT =
-  'Ziehen: Wort anlegen · Klick auf Fragekästchen: auswählen · Doppelklick: Frage bearbeiten · Leertaste + Ziehen: verschieben · Strg + Mausrad: zoomen';
+  'Ziehen: Wort anlegen · Klick auf Fragekästchen: auswählen · Doppelklick: Frage bearbeiten · Doppelklick auf leeres Feld: sperren · Leertaste + Ziehen: verschieben · Strg + Mausrad: zoomen';
 
 interface Entry {
   wordId: string;
@@ -459,6 +463,10 @@ export class Editor implements PanelHost {
     q('mode-free')!.classList.toggle('on', this.p.mode === 'free');
     q('mode-rect')!.classList.toggle('on', this.p.mode === 'rect');
     this.el.helpersMenu.classList.toggle('free-mode', this.p.mode === 'free');
+    const fill = fillOf(this.p);
+    this.fillMenu.querySelectorAll<HTMLButtonElement>('[data-fill-style]').forEach((b) => b.classList.toggle('on', b.dataset.fillStyle === fill.style));
+    this.fillMenu.querySelectorAll<HTMLInputElement>('input[name="fill-auto"]').forEach((r) => (r.checked = r.value === fill.auto));
+    this.fillMenu.classList.toggle('rect-mode', this.p.mode === 'rect');
     q('undo')!.disabled = !this.history.canUndo;
     q('redo')!.disabled = !this.history.canRedo;
     q('delete')!.disabled = this.selIds.size === 0;
@@ -467,7 +475,38 @@ export class Editor implements PanelHost {
     this.el.stats.textContent = `${n} ${n === 1 ? 'Wort' : 'Wörter'}${this.settings.validate && open ? ` · ${open} mit Hinweisen` : ''} · Rahmen ${this.p.frame.cols} × ${this.p.frame.rows}`;
   }
 
+  private get fillMenu(): HTMLElement {
+    return document.getElementById('fill-menu')!;
+  }
+
+  private setFill(part: Partial<{ style: BlockStyle; auto: FillMode }>): void {
+    const cur = fillOf(this.p);
+    const next = { ...cur, ...part };
+    if (next.style === cur.style && next.auto === cur.auto) return;
+    this.history.record(this.p);
+    this.p.fill = next;
+    this.changed();
+  }
+
+  /** Doppelklick auf ein leeres Feld: Sperrfeld setzen bzw. wieder freigeben. */
+  private toggleBlock(pos: Pos): void {
+    if (this.p.mode === 'rect' && !inFrame(this.p, pos)) {
+      this.flash('Sperrfelder gibt es nur innerhalb des Rahmens');
+      return;
+    }
+    const k = posKey(pos);
+    if (!explicitBlocked(this.p).has(k) && autoFilled(this.p).has(k)) {
+      this.flash('Dieses Feld wird schon automatisch gefüllt (Menü „Leerfelder“)');
+      return;
+    }
+    this.history.record(this.p);
+    const on = toggleBlocked(this.p, pos);
+    this.flash(on ? 'Feld gesperrt – wird gefüllt gedruckt. Doppelklick gibt es wieder frei.' : 'Sperrfeld aufgehoben', 3500);
+    this.changed();
+  }
+
   private changed(): void {
+    pruneBlocked(this.p);
     clearTimeout(this.saveTimer);
     this.saveTimer = window.setTimeout(() => {
       savePuzzle(this.p);
@@ -632,9 +671,17 @@ export class Editor implements PanelHost {
       }),
     );
     this.el.fileInput.addEventListener('change', () => this.importFile());
+    // Leerfelder-Menü: Darstellung und automatisches Füllen
+    this.fillMenu.querySelectorAll<HTMLButtonElement>('[data-fill-style]').forEach((b) =>
+      b.addEventListener('click', () => this.setFill({ style: b.dataset.fillStyle as BlockStyle })),
+    );
+    this.fillMenu.querySelectorAll<HTMLInputElement>('input[name="fill-auto"]').forEach((r) =>
+      r.addEventListener('change', () => r.checked && this.setFill({ auto: r.value as FillMode })),
+    );
     document.addEventListener('pointerdown', (e) => {
-      const wrap = this.el.helpersMenu.parentElement!;
-      if (!this.el.helpersMenu.hidden && !wrap.contains(e.target as Node)) this.el.helpersMenu.hidden = true;
+      for (const m of [this.el.helpersMenu, this.fillMenu]) {
+        if (!m.hidden && !m.parentElement!.contains(e.target as Node)) m.hidden = true;
+      }
     });
   }
 
@@ -1003,7 +1050,13 @@ export class Editor implements PanelHost {
       } else {
         // Klick auf ein vorgeschlagenes Fragekästchen (offene Reihe)
         const prop = d.run && this.proposals.find((x) => x.run === d.run);
-        if (prop && prop.option) this.createWord(prop.option);
+        // Doppelklick auf ein leeres Feld: Sperrfeld an/aus
+        const now = performance.now();
+        const id = `cell:${posKey(d.start)}`;
+        const isDouble = this.lastClick?.id === id && now - this.lastClick.t < 450;
+        this.lastClick = { id, t: now };
+        if (isDouble) this.toggleBlock(d.start);
+        else if (prop && prop.option) this.createWord(prop.option);
         else this.select(null);
       }
       return;
@@ -1068,6 +1121,9 @@ export class Editor implements PanelHost {
           ? 'Hier gehört eine Frage hin, sonst bekommt eine Buchstabenreihe keine – von hier aus ziehen, um sie anzulegen'
           : 'Hier gehört ein Fragekästchen hin – außer du verlängerst das angrenzende Wort (Anfasser am Wortende); es wächst dann mit',
       );
+      this.forcedHover = true;
+    } else if (explicitBlocked(this.p).has(posKey(cell))) {
+      this.showHint('Sperrfeld · Doppelklick: wieder freigeben · Ziehen: Wort darüber anlegen (hebt die Sperre auf)');
       this.forcedHover = true;
     } else if (this.forcedHover) {
       this.forcedHover = false;
@@ -1788,6 +1844,11 @@ export class Editor implements PanelHost {
         break;
       case 'helpers':
         this.el.helpersMenu.hidden = !this.el.helpersMenu.hidden;
+        this.fillMenu.hidden = true;
+        break;
+      case 'fillmenu':
+        this.fillMenu.hidden = !this.fillMenu.hidden;
+        this.el.helpersMenu.hidden = true;
         break;
       case 'frame':
         this.openSizeDialog('frame');
@@ -1896,7 +1957,9 @@ export class Editor implements PanelHost {
       this.history.record(this.p);
       if (mode === 'new') {
         const kind = (d.querySelector<HTMLInputElement>('input[name="kind"]:checked')?.value ?? 'rect') as Mode;
+        const fill = this.p.fill;
         this.p = newPuzzle(r, c, kind);
+        if (fill) this.p.fill = { ...fill }; // Leerfelder-Einstellung bleibt
         this.setSingle(null);
         this.cursor = null;
       } else {
@@ -1957,6 +2020,7 @@ export class Editor implements PanelHost {
         const res = generate(items, 1500);
         if (!res) return;
         this.history.record(this.p);
+        if (this.p.fill) res.puzzle.fill = { ...this.p.fill };
         this.p = res.puzzle;
         this.setSingle(null);
         this.cursor = null;

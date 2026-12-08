@@ -63,7 +63,7 @@ export interface FrameStats {
 
 export function frameStats(p: Puzzle): FrameStats {
   const idx = buildIndex(p);
-  const solRow = new Set(solutionRowCells(p).map(posKey));
+  const solRow = new Set([...solutionRowCells(p).map(posKey), ...(p.blocked ?? [])]);
   const holes: Pos[] = [];
   let filled = 0;
   let letters = 0;
@@ -91,8 +91,10 @@ export function isClosed(p: Puzzle, run: Run): boolean {
   const [dr, dc] = run.dir === 'across' ? [0, 1] : [1, 0];
   const first = run.cells[0];
   const last = run.cells[run.cells.length - 1];
+  const blocked = new Set(p.blocked ?? []);
   const free = (pos: Pos) => {
     if (p.mode === 'rect' && !inFrame(p, pos)) return false;
+    if (blocked.has(posKey(pos))) return false;
     const info = idx.get(posKey(pos));
     return !info || (info.clueWords.length === 0 && info.letterWords.length === 0);
   };
@@ -138,7 +140,8 @@ export function forcedClueCells(p: Puzzle): ForcedCell[] {
   const idx = buildIndex(p);
   const isLetter = (r: number, c: number) => (idx.get(key(r, c))?.letterWords.length ?? 0) > 0;
   const out: ForcedCell[] = [];
-  const solRow = new Set(solutionRowCells(p).map(posKey));
+  // Lösungsreihe und Sperrfelder sind schon „kein Buchstabe“
+  const solRow = new Set([...solutionRowCells(p).map(posKey), ...(p.blocked ?? [])]);
   for (let r = 0; r < p.frame.rows; r++) {
     for (let c = 0; c < p.frame.cols; c++) {
       const info = idx.get(key(r, c));

@@ -63,6 +63,35 @@
         <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="1"/><path d="M4 9.3h16M4 14.6h16M9.3 4v16M14.6 4v16" opacity=".45"/></svg>
         <span>Rahmen</span>
       </button>
+      <div class="menu-wrap">
+        <button class="tool" data-action="fillmenu" title="Leere Felder sperren bzw. automatisch füllen (schraffiert, schwarz oder grau)">
+          <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="1"/><path d="M4 12 12 4M4 20 20 4M12 20l8-8" opacity=".7"/></svg>
+          <span>Leerfelder</span>
+          <svg class="caret" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg>
+        </button>
+        <div id="fill-menu" class="menu" hidden>
+          <div class="menu-sep first">Darstellung</div>
+          <div class="segmented fill-style">
+            <button class="seg" data-fill-style="hatch"><i class="sw hatch"></i>Schraffiert</button>
+            <button class="seg" data-fill-style="black"><i class="sw black"></i>Schwarz</button>
+            <button class="seg" data-fill-style="gray"><i class="sw gray"></i>Grau</button>
+          </div>
+          <div class="menu-sep">Automatisch füllen</div>
+          <label class="menu-item">
+            <input type="radio" name="fill-auto" value="none" /><span class="radio"></span>
+            <span><b>Aus</b><small>Nur Felder, die du selbst sperrst</small></span>
+          </label>
+          <label class="menu-item">
+            <input type="radio" name="fill-auto" value="holes" /><span class="radio"></span>
+            <span><b>Lücken im Rätsel</b><small class="free-txt">Leere Felder, die ringsum eingeschlossen sind – der Rand bleibt frei</small><small class="rect-txt">Im Rechteck: alle leeren Felder im Rahmen</small></span>
+          </label>
+          <label class="menu-item">
+            <input type="radio" name="fill-auto" value="all" /><span class="radio"></span>
+            <span><b>Ganze Fläche</b><small>Alle leeren Felder im Rätselrechteck (wie beim Druck)</small></span>
+          </label>
+          <div class="menu-note">Einzelnes Feld sperren: <b>Doppelklick</b> auf ein leeres Feld. Nochmal Doppelklick gibt es frei. Ein Wort darüber hebt die Sperre auf.</div>
+        </div>
+      </div>
     </div>
 
     <div class="tool-group">

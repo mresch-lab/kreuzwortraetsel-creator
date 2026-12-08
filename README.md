@@ -31,6 +31,7 @@ Das fertig gebaute Programm liegt in `dist/app.js` und ist im Repo enthalten.
 | Verschieben / Zoomen | Mausrad bzw. Leertaste + Ziehen / Strg + Mausrad |
 | Wortvorschläge | Erscheinen beim Eintippen; Klick oder Taste 1–9 übernimmt |
 | Lösungswort | Reiter „Lösungswort“: Alt + Klick oder „Felder wählen“ |
+| Leeres Feld sperren | Doppelklick auf ein leeres Feld (nochmal = freigeben); Menü „Leerfelder“: schraffiert/schwarz/grau, Lücken automatisch füllen |
 | Generator | Knopf „Generator“: Liste „Antwort = Frage“ → fertiges freies Rätsel |
 | PDF | Knopf „PDF“: Rätsel und Lösung als A4-PDF |
 | Rückgängig | Strg + Z / Strg + Y |

@@ -20,6 +20,7 @@ import {
 } from '../core/model';
 import { plainText } from '../core/textfit';
 import type { Run } from '../core/analysis';
+import { filledCells, fillOf } from '../core/fill';
 import type { Conflict } from '../core/group';
 import { CELL, CLUE_FONT, CLUE_WEIGHT, LETTER_FONT, SOL, clueTextBox, fitClue, solArcPoints, solutionRowLayout, wordIssues } from './layout';
 
@@ -37,7 +38,12 @@ const COLOR = {
   fixed: 'rgba(22,24,29,0.07)',
   warn: '#e0a100',
   warnSoft: 'rgba(224,161,0,0.18)',
+  blockBlack: '#16181d', // Sperrfeld schwarz
+  blockGray: '#c7cbd2', // Sperrfeld grau
+  hatch: '#16181d', // Schraffur-Linien
 };
+/** Schraffur: Linienabstand (Feld = 40 → 5 Linien pro Feld, wie im PDF) */
+const HATCH_STEP = 8;
 
 /** Buchstaben im Feld: Größe und Grundlinie. Großbuchstaben sind ca. 0,72 × Schriftgröße hoch,
  *  daher Grundlinie um die halbe Versalhöhe unter die Feldmitte – unabhängig von der Schriftart. */
@@ -132,6 +138,10 @@ export function renderWorld(inp: RenderInput): string {
 
   // Löcher im Rahmen (Rechteck-Hilfe)
   if (inp.holes) for (const h of inp.holes) out.push(rect(h.r, h.c, `fill="url(#holes)"`));
+
+  // Sperrfelder (einzeln gesetzt oder automatisch gefüllt)
+  const blockFill = { hatch: 'url(#blockHatch)', black: COLOR.blockBlack, gray: COLOR.blockGray }[fillOf(p).style];
+  for (const f of filledCells(p)) out.push(rect(f.r, f.c, `fill="${blockFill}" stroke="${COLOR.ink}" stroke-width="1" class="blocked"`));
 
   // Pflicht-Fragekästchen: hier muss eine Frage hin
   for (const f of inp.forced) {
@@ -520,7 +530,7 @@ export function handlePos(w: Word): { x: number; y: number } {
 }
 
 export function gridPatternDefs(): string {
-  return `<defs><pattern id="grid" width="${CELL}" height="${CELL}" patternUnits="userSpaceOnUse"><path d="M ${CELL} 0 L 0 0 0 ${CELL}" fill="none" stroke="${COLOR.gridLine}" stroke-width="1"/></pattern><pattern id="forcedSoft" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#8a909c"/><line x1="0" y1="0" x2="0" y2="6" stroke="#6b7280" stroke-width="3"/></pattern><pattern id="forced" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#3a3f4b"/><line x1="0" y1="0" x2="0" y2="6" stroke="#16181d" stroke-width="3"/></pattern><pattern id="holes" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="8" stroke="rgba(22,24,29,0.07)" stroke-width="2.5"/></pattern></defs>`;
+  return `<defs><pattern id="grid" width="${CELL}" height="${CELL}" patternUnits="userSpaceOnUse"><path d="M ${CELL} 0 L 0 0 0 ${CELL}" fill="none" stroke="${COLOR.gridLine}" stroke-width="1"/></pattern><pattern id="forcedSoft" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#8a909c"/><line x1="0" y1="0" x2="0" y2="6" stroke="#6b7280" stroke-width="3"/></pattern><pattern id="forced" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#3a3f4b"/><line x1="0" y1="0" x2="0" y2="6" stroke="#16181d" stroke-width="3"/></pattern><pattern id="blockHatch" width="${HATCH_STEP}" height="${HATCH_STEP}" patternUnits="userSpaceOnUse"><rect width="${HATCH_STEP}" height="${HATCH_STEP}" fill="#fff"/><path d="M0 ${HATCH_STEP} L${HATCH_STEP} 0 M-2 2 L2 -2 M${HATCH_STEP - 2} ${HATCH_STEP + 2} L${HATCH_STEP + 2} ${HATCH_STEP - 2}" stroke="${COLOR.hatch}" stroke-width="0.9"/></pattern><pattern id="holes" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="8" stroke="rgba(22,24,29,0.07)" stroke-width="2.5"/></pattern></defs>`;
 }
 
 export { key };
