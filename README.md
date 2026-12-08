@@ -53,6 +53,10 @@ npm run typecheck
 
 ## Wortliste
 
-`data/woerter.js` wird mit `scripts/build-wordlist.py` erzeugt (Anleitung im Skript).
-Quelle: [FrequencyWords](https://github.com/hermitdave/FrequencyWords) von Hermit Dave (OpenSubtitles),
-Lizenz [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) – die bearbeitete Liste steht unter derselben Lizenz.
+`data/woerter.js` (~120 000 Grundformen, nach Bekanntheit sortiert, Eigennamen mit Kategorie)
+wird mit `scripts/build-wordlist.py` erzeugt – Anleitung und Quellen stehen im Skript.
+Quellen, jeweils [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/):
+[LanguageTool german-pos-dict](https://github.com/languagetool-org/german-pos-dict) (Morphy/korrekturen.de),
+[german-nouns](https://github.com/gambolputty/german-nouns) (Wiktionary),
+Reihenfolge nach [FrequencyWords](https://github.com/hermitdave/FrequencyWords) (OpenSubtitles).
+Die bearbeitete Liste steht unter derselben Lizenz.

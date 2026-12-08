@@ -1,76 +1,159 @@
 #!/usr/bin/env python3
 """
-Baut data/woerter.js aus der freien Häufigkeitsliste „FrequencyWords“
-(Hermit Dave, Untertitel von OpenSubtitles, Inhalt unter CC BY-SA 4.0).
+Baut data/woerter.js – nur echte Grundformen, nach Bekanntheit sortiert.
 
-    git clone --depth 1 --filter=blob:none --sparse https://github.com/hermitdave/FrequencyWords
-    cd FrequencyWords && git sparse-checkout set content/2018/de content/2018/en && cd ..
-    python3 scripts/build-wordlist.py FrequencyWords/content/2018
+Quellen (alle CC BY-SA 4.0):
+  1. LanguageTool german-pos-dict (Morphy/korrekturen.de): Grundformen mit Wortart,
+     Eigennamen mit Kategorie (Stadt, Gewässer, Vorname …)
+       git clone --depth 1 https://github.com/languagetool-org/german-pos-dict
+     Die Binärdatei german.dict wird mit morfologik (Apache 2.0) als Text exportiert:
+       git clone --depth 1 https://github.com/morfologik/morfologik-stemming
+       scripts/DumpLexicon.java → lex.tsv (Form, Grundform, Merkmale)
+  2. Wiktionary-Substantive (gambolputty/german-nouns) – u. a. österreichische Wörter
+       git clone --depth 1 https://github.com/gambolputty/german-nouns
+  3. FrequencyWords (Hermit Dave, OpenSubtitles) – nur für die Reihenfolge (Bekanntheit)
+       git clone --depth 1 --filter=blob:none --sparse https://github.com/hermitdave/FrequencyWords
+       (sparse-checkout: content/2018/de)
 
-Ergebnis: eine JS-Datei (funktioniert auch per Doppelklick auf index.html, ohne Server),
-ein Wort pro Zeile, häufigste zuerst, Kleinschreibung mit Umlauten.
+Aufruf (aus dem Ordner, in dem die drei Quellen liegen):
+    python3 scripts/build-wordlist.py lex.tsv german-nouns/german_nouns/nouns.csv FrequencyWords/content/2018/de/de_full.txt
+
+Ausgabe: eine Zeile pro Wort, „Wort“ oder „Wort|K“ mit Kategorie-Kürzel K (siehe CATEGORY).
 """
+import csv
 import json
 import re
 import sys
+from collections import defaultdict
 from pathlib import Path
 
 # ---- Stellschrauben ----
-MIN_COUNT = 10        # seltenere Wörter sind meist Tippfehler oder Namen aus Filmen
 MIN_LEN = 2
-MAX_LEN = 20          # in Rätsel-Feldern (Ä = AE zählt doppelt)
-EN_RATIO = 5          # so viel häufiger im Englischen → vermutlich englisch …
-EN_KEEP_ABOVE = 3000  # … außer das Wort ist auch im Deutschen sehr häufig (z. B. „still“, „bad“)
-EN_ALWAYS_DROP = set(
-    'the you and of to is it my me that for not your we what can do be on by yeah uh huh hmm whoa '
-    'okay ok hey hi wow yes this with are was have he she they them his her him'.split()
-)
-# Begriffe, die in einem Rätsel-Werkzeug nicht vorgeschlagen werden sollen (erweiterbar)
-BLOCK = set(Path(__file__).with_name('blocklist.txt').read_text(encoding='utf-8').split()) if Path(__file__).with_name('blocklist.txt').exists() else set()
+MAX_LEN = 20  # Rätselfelder (Ä = AE zählt doppelt)
+
+# Kategorie-Kürzel → werden in der Oberfläche als Hinweis angezeigt
+CATEGORY = {
+    'STD': 'S',  # Stadt
+    'WAT': 'F',  # Gewässer
+    'VOR': 'V',  # Vorname
+    'NAC': 'N',  # Nachname
+    'GEB': 'G',  # Gebiet / Region
+    'COU': 'L',  # Land
+    'MOU': 'B',  # Gebirge
+    'PER': 'P',  # Gestalt / Person
+    'NOA': 'M',  # Marke / Firma
+    'ABK': 'A',  # Abkürzung
+    'Toponym': 'O',  # Ort (Wiktionary)
+    'Vorname': 'V',
+    'Nachname': 'N',
+    'Abkürzung': 'A',
+}
+# Wortarten aus LanguageTool, deren Grundform wir nehmen
+SIMPLE_POS = {'ADV', 'PRP', 'KON', 'PRO', 'INJ', 'ZAL', 'ART', 'NEG', 'ZUS'}
+
+HERE = Path(__file__).resolve().parent
+BLOCK = set((HERE / 'blocklist.txt').read_text(encoding='utf-8').split()) if (HERE / 'blocklist.txt').exists() else set()
 
 
 def norm(w: str) -> str:
-    return w.upper().replace('Ä', 'AE').replace('Ö', 'OE').replace('Ü', 'UE').replace('ß', 'SS')
+    return w.upper().replace('Ä', 'AE').replace('Ö', 'OE').replace('Ü', 'UE').replace('ß', 'SS').replace('ẞ', 'SS')
 
 
-def read(path: Path) -> dict:
-    out = {}
-    for line in path.open(encoding='utf-8'):
+def usable(w: str) -> bool:
+    if not re.fullmatch(r'[A-Za-zÄÖÜäöüß]+', w) or w.lower() in BLOCK:
+        return False
+    return MIN_LEN <= len(norm(w)) <= MAX_LEN
+
+
+def main(lex_path: str, nouns_path: str, freq_path: str) -> None:
+    freq: dict[str, int] = {}
+    for line in open(freq_path, encoding='utf-8'):
         p = line.split()
         if len(p) == 2:
-            out[p[0]] = int(p[1])
-    return out
+            freq[p[0]] = int(p[1])
 
+    lemmas: dict[str, str] = {}  # Grundform → Kategorie ('' = keine)
+    score: dict[str, int] = defaultdict(int)
+    seen_forms: dict[str, set] = defaultdict(set)
+    common_forms: set[str] = set()  # alle Formen gewöhnlicher Wörter (für Eigennamen-Abwertung)
 
-def main(base: Path) -> None:
-    de = read(base / 'de' / 'de_full.txt')
-    en = read(base / 'en' / 'en_full.txt')
-    dt, et = sum(de.values()), sum(en.values())
-    best: dict[str, tuple[int, str]] = {}  # Rätselform → (Häufigkeit, Anzeigeform)
-    for w, c in de.items():
-        if c < MIN_COUNT or not re.fullmatch('[a-zäöüß]+', w) or w in BLOCK:
+    for line in open(lex_path, encoding='utf-8'):
+        form, lemma, tag = line.rstrip('\n').split('\t')
+        t = tag.split(':')
+        pos = t[0]
+        if pos != 'EIG':
+            common_forms.add(form.lower())
+        # Bekanntheit: Häufigkeit aller Formen einer Grundform aufsummieren
+        if form not in seen_forms[lemma]:
+            seen_forms[lemma].add(form)
+            score[lemma] += freq.get(form.lower(), 0)
+        if form != lemma or not usable(lemma):
             continue
+        cat = None
+        if pos == 'SUB' and t[-1] != 'ADJ' and 'NOM' in t and ('SIN' in t or 'PLU' in t):
+            cat = ''
+        elif pos == 'VER' and len(t) > 1 and t[1] == 'INF':
+            cat = ''
+        elif pos == 'ADJ' and 'PRD' in t and 'GRU' in t:
+            cat = ''
+        elif pos in SIMPLE_POS:
+            cat = ''
+        elif pos == 'EIG':
+            cat = CATEGORY.get(t[-1].rstrip('*#'), '')
+        elif pos == 'ABK':
+            cat = 'A'
+        if cat is not None:
+            # gewöhnliches Wort schlägt Eigennamen (Mann ≠ Nachname, hausen ≠ Stadt)
+            lemmas[lemma] = '' if cat == '' or lemmas.get(lemma) == '' else (lemmas.get(lemma) or cat)
+
+    csv.field_size_limit(10**9)
+    for r in csv.DictReader(open(nouns_path, encoding='utf-8')):
+        w = r['lemma']
+        if not usable(w):
+            continue
+        pos = r['pos'].split(',')
+        if 'Wortverbindung' in pos or 'Affix' in pos or 'Gebundenes Lexem' in pos:
+            continue
+        cat = next((CATEGORY[p] for p in pos if p in CATEGORY), '')
+        lemmas[w] = '' if cat == '' or lemmas.get(w) == '' else (lemmas.get(w) or cat)
+        if w not in score:
+            score[w] = freq.get(w.lower(), 0)
+
+    # Gleiche Rätselform (z. B. Elsass/Elsaß) zusammenführen
+    best: dict[str, tuple[int, str, str]] = {}
+    for w, cat in lemmas.items():
         n = norm(w)
-        if not (MIN_LEN <= len(n) <= MAX_LEN):
-            continue
-        e = en.get(w, 0)
-        if w in EN_ALWAYS_DROP and c < EN_KEEP_ABOVE * 10:
-            continue
-        if e >= 50 and (e / et) / (c / dt) > EN_RATIO and c < EN_KEEP_ABOVE:
-            continue
+        s = score.get(w, 0)
+        # Eigennamen, die wie ein gewöhnliches Wort geschrieben werden (Will, Seine, Waren):
+        # die Häufigkeit stammt fast nur vom gewöhnlichen Wort → stark abwerten
+        if cat and w.lower() in common_forms:
+            s //= 25
         prev = best.get(n)
-        best[n] = (c + (prev[0] if prev else 0), w if not prev or c > prev[0] else prev[1])
-    words = [w for _, w in sorted(best.values(), key=lambda x: -x[0])]
-    out = Path(__file__).resolve().parent.parent / 'data' / 'woerter.js'
+        if not prev:
+            best[n] = (s, w, cat)
+            continue
+        # Anzeigeform: die bekanntere; Kategorie nur, wenn keine Lesart ein gewöhnliches Wort ist
+        common = cat == '' or prev[2] == ''
+        disp = w if s > prev[0] else prev[1]
+        best[n] = (max(s, prev[0]), disp, '' if common else (prev[2] or cat))
+
+    # Sortierung: bekannt → unbekannt; bei Gleichstand kürzere zuerst
+    entries = sorted(best.values(), key=lambda x: (-x[0], len(x[1]), x[1]))
+    lines = [f'{w}|{cat}' if cat else w for _, w, cat in entries]
+    out = HERE.parent / 'data' / 'woerter.js'
     header = (
         '/* Wortliste für den Kreuzworträtsel Creator – erzeugt mit scripts/build-wordlist.py\n'
-        ' * Quelle: FrequencyWords von Hermit Dave (https://github.com/hermitdave/FrequencyWords),\n'
-        ' * basierend auf OpenSubtitles. Lizenz: CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/).\n'
-        ' * Bearbeitet: gefiltert, englische Wörter entfernt, nach Häufigkeit sortiert. */\n'
+        ' * Quellen (jeweils CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/):\n'
+        ' *  - LanguageTool german-pos-dict (https://github.com/languagetool-org/german-pos-dict), basiert auf Morphy/korrekturen.de\n'
+        ' *  - german-nouns aus Wiktionary (https://github.com/gambolputty/german-nouns)\n'
+        ' *  - Reihenfolge nach FrequencyWords (https://github.com/hermitdave/FrequencyWords, OpenSubtitles)\n'
+        ' * Bearbeitet: nur Grundformen, gefiltert, zusammengeführt, nach Bekanntheit sortiert.\n'
+        ' * Format: „Wort“ oder „Wort|K“ (K = Kategorie, siehe scripts/build-wordlist.py). */\n'
     )
-    out.write_text(header + 'window.KWR_WORDS = ' + json.dumps('\n'.join(words), ensure_ascii=False) + ';\n', encoding='utf-8')
-    print(f'{len(words)} Wörter → {out} ({out.stat().st_size / 1e6:.1f} MB)')
+    out.write_text(header + 'window.KWR_WORDS = ' + json.dumps('\n'.join(lines), ensure_ascii=False) + ';\n', encoding='utf-8')
+    known = sum(1 for s, _, _ in entries if s > 0)
+    print(f'{len(lines)} Wörter ({known} mit Häufigkeit) → {out} ({out.stat().st_size / 1e6:.1f} MB)')
 
 
 if __name__ == '__main__':
-    main(Path(sys.argv[1] if len(sys.argv) > 1 else 'FrequencyWords/content/2018'))
+    main(*sys.argv[1:4])

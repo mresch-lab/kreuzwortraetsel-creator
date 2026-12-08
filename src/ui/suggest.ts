@@ -129,7 +129,7 @@ export class SuggestBar {
     const list = items
       .map(
         (e, i) =>
-          `<li><button data-act="pick" data-i="${i}" tabindex="-1">${i < 9 && st.keys ? `<kbd>${i + 1}</kbd>` : '<kbd class="empty"></kbd>'}<span>${highlight(e, st.pattern)}</span></button></li>`,
+          `<li><button data-act="pick" data-i="${i}" tabindex="-1">${i < 9 && st.keys ? `<kbd>${i + 1}</kbd>` : '<kbd class="empty"></kbd>'}<span>${highlight(e, st.pattern)}</span>${e.category ? `<em>${e.category}</em>` : ''}</button></li>`,
       )
       .join('');
     const more = !this.showMore && total > items.length ? `<button class="sug-more" data-act="more" tabindex="-1">mehr …</button>` : '';

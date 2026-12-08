@@ -90,6 +90,10 @@ Zellenmitte, dort die Spitze in Laufrichtung; Außenkante der Spitze bündig mit
   **Offene Reihen** (Buchstabenreihen ohne Frage strichliert, Klick aufs „+“ setzt das Fragekästchen;
   **„+“ ziehen** setzt die Frage weiter weg und verlängert das Wort – gerade dahinter = gerader Pfeil,
   eine Spalte/Zeile daneben = geknickter Pfeil),
+  **Pflicht-Fragekästchen** (Standard an: leere Felder, die kein Buchstabe mehr sein können – weil sie ein
+  fertiges Wort verlängern würden oder eine Reihe ergäben, für die es keinen Platz für eine Frage gibt –
+  erscheinen sofort dunkel mit „?“; reine Anzeige, verschwindet von selbst, wenn sie nicht mehr gilt;
+  Buchstaben dort werden blockiert; von dort ziehen legt die Frage an),
   **Fragekästchen automatisch** (nur bei geschlossenen Reihen, die nicht mehr wachsen können, und nur
   wenn es genau einen Platz gibt; Standard aus),
   **Engpässe** (kommt mit dem Wörterbuch).
@@ -112,17 +116,10 @@ Zellenmitte, dort die Spitze in Laufrichtung; Außenkante der Spitze bündig mit
   bei 0 Buchstaben nur Knopf „Vorschläge zeigen“. Schon verwendete Wörter werden nicht vorgeschlagen.
 - Maus darüber = graue Vorschau im Rätsel, Klick oder Taste 1–9 = übernehmen (Tasten nur in der Buchstaben-Eingabe).
 - Filtert live mit jedem Buchstaben; „Auch mit n Buchstaben“ ändert die Wortlänge, wo Platz und Treffer sind.
-- Wörterbuch: `data/woerter.js` (~144 000 Wörter nach Häufigkeit) aus FrequencyWords (OpenSubtitles, CC BY-SA 4.0),
-  erzeugt mit `scripts/build-wordlist.py`, kleine Sperrliste `scripts/blocklist.txt`. Wird erst bei Bedarf geladen.
-  Schwäche: Untertitel enthalten auch Namen und gebeugte Formen – Qualität später mit weiteren freien Quellen verbessern.
-
-### PDF-Export
-
-- Knopf „PDF“: A4, fixe Millimeter-Maße, Rätsel- und/oder Lösungsseite **in einer Datei**.
-- Optionaler Titel (wird im Rätsel gespeichert), Feldgröße automatisch (max. 12 mm) oder von Hand bis zur Seitengrenze;
-  Warnung, wenn es nicht auf A4 passt oder Wörter noch Hinweise haben.
-- Gedruckt wird beim Rechteck-Rätsel der Rahmen (mit Außenrahmen), beim freien Rätsel der Bereich der Wörter.
-- Eigener kleiner PDF-Schreiber (Helvetica, schmal gezogen für die Fragen), keine Bibliothek.
+- Wörterbuch: `data/woerter.js` – ~120 000 **Grundformen** (keine gebeugten Formen) aus LanguageTool-Lexikon
+  und Wiktionary-Substantiven (inkl. österreichischer Wörter), sortiert nach Bekanntheit (Untertitel-Häufigkeit).
+  Eigennamen und Abkürzungen tragen eine Kategorie (Stadt, Gewässer, Vorname, Land, Abk. …), die in der Leiste steht.
+  Erzeugt mit `scripts/build-wordlist.py`, kleine Sperrliste `scripts/blocklist.txt`. Wird erst bei Bedarf geladen.
 
 ### Fragenliste
 

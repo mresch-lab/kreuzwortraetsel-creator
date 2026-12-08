@@ -1,7 +1,7 @@
 /**
  * Auswertungen für die Rechteck-Hilfen: offene Reihen, Füllgrad, Löcher.
  */
-import { buildIndex, checkPlacement, inFrame, key, posKey, type Dir, type Pos, type Puzzle, type WordShape } from './model';
+import { buildIndex, checkPlacement, inFrame, isComplete, key, posKey, wordCells, type Dir, type Pos, type Puzzle, type Word, type WordShape } from './model';
 
 export interface Run {
   dir: Dir;
@@ -115,4 +115,70 @@ export function extendRunShape(run: Run, t: Pos): WordShape | null {
     if (t.r === first.r + 1 && t.c <= first.c) return { clue: t, start: 'above', dir: 'across', length: last.c - t.c + 1 };
   }
   return null;
+}
+
+/**
+ * Pflicht-Fragekästchen (Rechteck-Rätsel): leere Felder im Rahmen, die kein Buchstabe
+ * mehr werden können – dort muss früher oder später ein Fragekästchen hin.
+ * Ein Feld ist „Pflicht“, wenn es als Buchstabe
+ *  - ein fertiges Wort verlängern würde (z. B. unter dem T von ARMBRUST) oder
+ *  - eine Buchstabenreihe ergäbe, für die es keinen Platz für eine Frage gibt.
+ */
+export function forcedClueCells(p: Puzzle): Pos[] {
+  if (p.mode !== 'rect') return [];
+  const idx = buildIndex(p);
+  const isLetter = (r: number, c: number) => (idx.get(key(r, c))?.letterWords.length ?? 0) > 0;
+  const out: Pos[] = [];
+  for (let r = 0; r < p.frame.rows; r++) {
+    for (let c = 0; c < p.frame.cols; c++) {
+      const info = idx.get(key(r, c));
+      if (info && (info.clueWords.length || info.letterWords.length)) continue;
+      if (forcedAt(p, idx, isLetter, { r, c })) out.push({ r, c });
+    }
+  }
+  return out;
+}
+
+function forcedAt(
+  p: Puzzle,
+  idx: ReturnType<typeof buildIndex>,
+  isLetter: (r: number, c: number) => boolean,
+  x: Pos,
+): boolean {
+  for (const dir of ['across', 'down'] as Dir[]) {
+    const [dr, dc] = dir === 'across' ? [0, 1] : [1, 0];
+    const cells: Pos[] = [];
+    let r = x.r - dr;
+    let c = x.c - dc;
+    while (isLetter(r, c)) {
+      cells.unshift({ r, c });
+      r -= dr;
+      c -= dc;
+    }
+    cells.push(x);
+    r = x.r + dr;
+    c = x.c + dc;
+    while (isLetter(r, c)) {
+      cells.push({ r, c });
+      r += dr;
+      c += dc;
+    }
+    if (cells.length < 2) continue;
+    // gehört ein Teil der Reihe schon zu einem Wort in dieser Richtung?
+    const words = new Set<Word>();
+    for (const cell of cells) for (const w of idx.get(posKey(cell))?.letterWords ?? []) if (w.dir === dir) words.add(w);
+    if (words.size) {
+      // nur ein fertiges Wort am Ende zu verlängern wäre unsinnig; am Anfang geht es gar nicht
+      for (const w of words) {
+        const wc = wordCells(w);
+        const atEnd = wc[wc.length - 1].r + dr === x.r && wc[wc.length - 1].c + dc === x.c;
+        if (!atEnd || isComplete(p, w) || words.size > 1) return true;
+      }
+      continue;
+    }
+    // offene Reihe: gibt es irgendwo im Rahmen Platz für die Frage?
+    const opts = clueOptions(p, { dir, cells }).filter((o) => inFrame(p, o.clue));
+    if (!opts.length) return true;
+  }
+  return false;
 }

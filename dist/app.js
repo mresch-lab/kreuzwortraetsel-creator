@@ -392,6 +392,55 @@
     }
     return null;
   }
+  function forcedClueCells(p) {
+    if (p.mode !== "rect") return [];
+    const idx = buildIndex(p);
+    const isLetter = (r, c) => (idx.get(key(r, c))?.letterWords.length ?? 0) > 0;
+    const out = [];
+    for (let r = 0; r < p.frame.rows; r++) {
+      for (let c = 0; c < p.frame.cols; c++) {
+        const info = idx.get(key(r, c));
+        if (info && (info.clueWords.length || info.letterWords.length)) continue;
+        if (forcedAt(p, idx, isLetter, { r, c })) out.push({ r, c });
+      }
+    }
+    return out;
+  }
+  function forcedAt(p, idx, isLetter, x) {
+    for (const dir of ["across", "down"]) {
+      const [dr, dc] = dir === "across" ? [0, 1] : [1, 0];
+      const cells = [];
+      let r = x.r - dr;
+      let c = x.c - dc;
+      while (isLetter(r, c)) {
+        cells.unshift({ r, c });
+        r -= dr;
+        c -= dc;
+      }
+      cells.push(x);
+      r = x.r + dr;
+      c = x.c + dc;
+      while (isLetter(r, c)) {
+        cells.push({ r, c });
+        r += dr;
+        c += dc;
+      }
+      if (cells.length < 2) continue;
+      const words = /* @__PURE__ */ new Set();
+      for (const cell of cells) for (const w of idx.get(posKey(cell))?.letterWords ?? []) if (w.dir === dir) words.add(w);
+      if (words.size) {
+        for (const w of words) {
+          const wc = wordCells(w);
+          const atEnd = wc[wc.length - 1].r + dr === x.r && wc[wc.length - 1].c + dc === x.c;
+          if (!atEnd || isComplete(p, w) || words.size > 1) return true;
+        }
+        continue;
+      }
+      const opts = clueOptions(p, { dir, cells }).filter((o) => inFrame(p, o.clue));
+      if (!opts.length) return true;
+    }
+    return false;
+  }
 
   // src/core/group.ts
   function collectLetters(p, words) {
@@ -655,6 +704,13 @@
     out.push(`<rect x="0" y="0" width="${p.frame.cols * CELL}" height="${p.frame.rows * CELL}" fill="#ffffff"/>`);
     out.push(`<rect x="${gx}" y="${gy}" width="${gw}" height="${gh}" fill="url(#grid)" />`);
     if (inp.holes) for (const h of inp.holes) out.push(rect(h.r, h.c, `fill="url(#holes)"`));
+    for (const f of inp.forced) {
+      const x = f.c * CELL;
+      const y = f.r * CELL;
+      out.push(
+        `<rect x="${x + 1}" y="${y + 1}" width="${CELL - 2}" height="${CELL - 2}" fill="url(#forced)" stroke="#16181d" stroke-width="1"/><text x="${x + CELL / 2}" y="${y + CELL / 2 + 5.5}" font-family="${esc(LETTER_FONT)}" font-size="15" font-weight="700" text-anchor="middle" fill="#ffffff" opacity="0.9">?</text>`
+      );
+    }
     for (const [k, info] of idx) {
       if (info.letterWords.length === 0) continue;
       const [r, c] = k.split(",").map(Number);
@@ -915,7 +971,7 @@
     return w.dir === "across" ? { x: (last.c + 1) * CELL, y: last.r * CELL + CELL / 2 } : { x: last.c * CELL + CELL / 2, y: (last.r + 1) * CELL };
   }
   function gridPatternDefs() {
-    return `<defs><pattern id="grid" width="${CELL}" height="${CELL}" patternUnits="userSpaceOnUse"><path d="M ${CELL} 0 L 0 0 0 ${CELL}" fill="none" stroke="${COLOR.gridLine}" stroke-width="1"/></pattern><pattern id="holes" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="8" stroke="rgba(22,24,29,0.07)" stroke-width="2.5"/></pattern></defs>`;
+    return `<defs><pattern id="grid" width="${CELL}" height="${CELL}" patternUnits="userSpaceOnUse"><path d="M ${CELL} 0 L 0 0 0 ${CELL}" fill="none" stroke="${COLOR.gridLine}" stroke-width="1"/></pattern><pattern id="forced" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#3a3f4b"/><line x1="0" y1="0" x2="0" y2="6" stroke="#16181d" stroke-width="3"/></pattern><pattern id="holes" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="8" stroke="rgba(22,24,29,0.07)" stroke-width="2.5"/></pattern></defs>`;
   }
 
   // src/ui/panel.ts
@@ -1033,16 +1089,30 @@
   }
 
   // src/core/dictionary.ts
+  var CATEGORY_LABEL = {
+    S: "Stadt",
+    F: "Gew\xE4sser",
+    V: "Vorname",
+    N: "Nachname",
+    G: "Gebiet",
+    L: "Land",
+    B: "Gebirge",
+    P: "Gestalt",
+    M: "Marke",
+    A: "Abk.",
+    O: "Ort"
+  };
   var Dictionary = class {
     constructor(raw) {
       this.byLength = /* @__PURE__ */ new Map();
       const words = raw.split("\n");
-      words.forEach((w, rank) => {
+      words.forEach((line, rank) => {
+        const [w, k] = line.split("|");
         const letters = normalizeInput(w);
         if (letters.length < 2) return;
         let list = this.byLength.get(letters.length);
         if (!list) this.byLength.set(letters.length, list = []);
-        list.push({ display: w.toUpperCase(), letters, rank });
+        list.push({ display: w.toUpperCase(), letters, rank, category: k ? CATEGORY_LABEL[k] ?? void 0 : void 0 });
       });
       this.size = words.length;
     }
@@ -1161,7 +1231,7 @@
       const { items, total } = this.dict.match(st.pattern, this.showMore ? MORE : VISIBLE, st.exclude);
       this.items = items;
       const list = items.map(
-        (e, i) => `<li><button data-act="pick" data-i="${i}" tabindex="-1">${i < 9 && st.keys ? `<kbd>${i + 1}</kbd>` : '<kbd class="empty"></kbd>'}<span>${highlight(e, st.pattern)}</span></button></li>`
+        (e, i) => `<li><button data-act="pick" data-i="${i}" tabindex="-1">${i < 9 && st.keys ? `<kbd>${i + 1}</kbd>` : '<kbd class="empty"></kbd>'}<span>${highlight(e, st.pattern)}</span>${e.category ? `<em>${e.category}</em>` : ""}</button></li>`
       ).join("");
       const more = !this.showMore && total > items.length ? `<button class="sug-more" data-act="more" tabindex="-1">mehr \u2026</button>` : "";
       const alts = st.alts.length ? `<div class="sug-alt">Auch mit ${st.alts.map((a) => `<button data-act="len" data-len="${a.len}" tabindex="-1" title="${a.count} Treffer">${a.len}</button>`).join(" \xB7 ")} Buchstaben</div>` : "";
@@ -1499,6 +1569,7 @@ ${xref}
     progress: true,
     openRuns: true,
     autoClue: false,
+    forced: true,
     panelOpen: true,
     onlyIncomplete: false
   };
@@ -1573,11 +1644,14 @@ ${xref}
       this.saveTimer = 0;
       this.lastClick = null;
       this.proposals = [];
+      /** Pflicht-Fragekästchen (wird bei jedem Zeichnen neu berechnet) */
+      this.forced = [];
       /** Leertaste wurde während des Haltens zum Verschieben benutzt */
       this.spacePanned = false;
       /** Rechteck-Modus: Schloss aufgesperrt → Rahmen auch links/oben veränderbar */
       this.frameUnlocked = false;
       this.lockHover = false;
+      this.forcedHover = false;
       // =====================================================================
       // PanelHost
       // =====================================================================
@@ -1664,6 +1738,7 @@ ${xref}
       const rect2 = this.p.mode === "rect";
       this.proposals = rect2 && this.settings.openRuns ? openRuns(this.p).map((run) => ({ run, option: clueOptions(this.p, run)[0] ?? null })) : [];
       const stats = rect2 && this.settings.progress ? frameStats(this.p) : null;
+      this.forced = rect2 && this.settings.forced ? forcedClueCells(this.p) : [];
       let framePreview = null;
       if (this.drag?.kind === "frame") framePreview = this.drag.frame;
       else if (rect2 && preview?.ok) {
@@ -1688,6 +1763,7 @@ ${xref}
         moveBad: mv ? mv.result.bad : [],
         conflicts: mv ? mv.result.conflicts : [],
         ghost: this.ghost,
+        forced: this.forced,
         marquee: mq ? { x: Math.min(mq.a.x, mq.b.x), y: Math.min(mq.a.y, mq.b.y), w: Math.abs(mq.a.x - mq.b.x), h: Math.abs(mq.a.y - mq.b.y) } : null,
         cursor: this.cursor,
         fixedKeys,
@@ -1829,7 +1905,8 @@ ${xref}
       <div class="prog-bar"><i style="width:${pct(st.filled, st.total)}%"></i></div>
       <div class="prog-row"><span>Doppelt gepr\xFCft</span><b>${pct(st.checked, st.letters)} %</b></div>
       <div class="prog-row"><span>L\xF6cher</span><b>${st.holes.length}</b></div>
-      ${this.settings.openRuns ? `<div class="prog-row"><span>Offene Reihen</span><b>${open}</b></div>` : ""}`;
+      ${this.settings.openRuns ? `<div class="prog-row"><span>Offene Reihen</span><b>${open}</b></div>` : ""}
+      ${this.settings.forced ? `<div class="prog-row"><span>Pflicht-Fragek\xE4stchen</span><b>${this.forced.length}</b></div>` : ""}`;
     }
     updateChrome() {
       const q = (a) => document.querySelector(`[data-action="${a}"]`);
@@ -2172,6 +2249,10 @@ ${xref}
         if (d.shape) {
           d.merge = placeWithMerge(this.p, d.shape, { frameUnlocked: this.frameUnlocked });
           d.result = { ok: d.merge.ok, reason: d.merge.reason, badCells: d.merge.badCells };
+          const onForced = wordCells(d.shape).filter((c) => this.forced.some((f) => f.r === c.r && f.c === c.c));
+          if (d.result.ok && onForced.length) {
+            d.result = { ok: false, reason: "Hier muss ein Fragek\xE4stchen hin (dunkles Feld mit ?)", badCells: onForced };
+          }
         } else {
           d.merge = void 0;
           d.result = { ok: false, reason: "Vom + aus nach hinten (gerade) oder eine Spalte/Zeile daneben ziehen", badCells: [] };
@@ -2327,6 +2408,13 @@ ${xref}
       const cell = this.toCell(e.clientX, e.clientY);
       const isProp = this.proposals.some((x) => x.option && x.option.clue.r === cell.r && x.option.clue.c === cell.c);
       const onSelClue = !!info?.clueWords.some((w) => this.selIds.has(w.id));
+      if (this.forced.some((f) => f.r === cell.r && f.c === cell.c)) {
+        this.showHint("Pflicht-Fragek\xE4stchen: hier kann kein Buchstabe mehr stehen \u2013 von hier aus ziehen, um die Frage anzulegen");
+        this.forcedHover = true;
+      } else if (this.forcedHover) {
+        this.forcedHover = false;
+        this.showHint();
+      }
       cv.dataset.hover = onSelClue ? "move" : info?.letterWords.length ? "letter" : info?.clueWords.length || isProp ? "clue" : "empty";
     }
     onWheel(e) {

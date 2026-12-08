@@ -222,6 +222,7 @@ menu { display: flex; justify-content: flex-end; gap: 8px; padding: 0; margin: 1
   background: #f1f3f6; color: var(--muted); font: 600 10.5px/1 inherit; font-family: inherit; letter-spacing: 0;
 }
 .sug-list kbd.empty { background: transparent; }
+.sug-list em { margin-left: auto; font: 500 11px/1 'Inter', 'Segoe UI', system-ui, sans-serif; letter-spacing: 0; font-style: normal; color: var(--muted); background: #f1f3f6; padding: 2px 6px; border-radius: 8px; }
 .sug-more, .sug-chip, .sug-alt button { border: none; background: none; cursor: pointer; color: var(--accent); font-size: 12.5px; }
 .sug-more { padding: 4px 6px; }
 .sug-chip { padding: 4px 8px; font-weight: 550; }

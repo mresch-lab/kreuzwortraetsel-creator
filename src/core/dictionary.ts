@@ -11,7 +11,24 @@ export interface Entry {
   letters: string;
   /** 0 = häufigstes Wort */
   rank: number;
+  /** Kategorie bei Eigennamen/Abkürzungen, z. B. „Stadt“ */
+  category?: string;
 }
+
+/** Kürzel aus data/woerter.js (siehe scripts/build-wordlist.py) */
+export const CATEGORY_LABEL: Record<string, string> = {
+  S: 'Stadt',
+  F: 'Gewässer',
+  V: 'Vorname',
+  N: 'Nachname',
+  G: 'Gebiet',
+  L: 'Land',
+  B: 'Gebirge',
+  P: 'Gestalt',
+  M: 'Marke',
+  A: 'Abk.',
+  O: 'Ort',
+};
 
 export class Dictionary {
   private byLength = new Map<number, Entry[]>();
@@ -19,12 +36,13 @@ export class Dictionary {
 
   constructor(raw: string) {
     const words = raw.split('\n');
-    words.forEach((w, rank) => {
+    words.forEach((line, rank) => {
+      const [w, k] = line.split('|');
       const letters = normalizeInput(w);
       if (letters.length < 2) return;
       let list = this.byLength.get(letters.length);
       if (!list) this.byLength.set(letters.length, (list = []));
-      list.push({ display: w.toUpperCase(), letters, rank });
+      list.push({ display: w.toUpperCase(), letters, rank, category: k ? (CATEGORY_LABEL[k] ?? undefined) : undefined });
     });
     this.size = words.length;
   }

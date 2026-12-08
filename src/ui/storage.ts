@@ -9,6 +9,7 @@ export interface Settings {
   progress: boolean;
   openRuns: boolean;
   autoClue: boolean;
+  forced: boolean;
   panelOpen: boolean;
   onlyIncomplete: boolean;
 }
@@ -18,6 +19,7 @@ export const DEFAULT_SETTINGS: Settings = {
   progress: true,
   openRuns: true,
   autoClue: false,
+  forced: true,
   panelOpen: true,
   onlyIncomplete: false,
 };

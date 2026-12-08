@@ -36,7 +36,7 @@ import {
   type WordShape,
 } from '../core/model';
 import { History } from '../core/history';
-import { clueOptions, extendRunShape, frameStats, isClosed, openRuns, type FrameStats, type Run } from '../core/analysis';
+import { clueOptions, extendRunShape, forcedClueCells, frameStats, isClosed, openRuns, type FrameStats, type Run } from '../core/analysis';
 import { collectLetters, isClip, makeClip, placeGroup, without, type Clip, type GroupResult } from '../core/group';
 import { CELL, fitClue, isSplit, wordIssues } from './layout';
 import { LOCK_POS, frameHandles, gridPatternDefs, handlePos, renderWorld, type FrameBox, type FrameEdge, type Preview, type Proposal } from './render';
@@ -98,7 +98,7 @@ type Drag =
   | { kind: 'frame'; edge: FrameEdge; frame: FrameBox };
 
 /** Boolesche Einstellungen, die per Schalter (data-setting) geändert werden. */
-type BoolSetting = 'validate' | 'progress' | 'openRuns' | 'autoClue';
+type BoolSetting = 'validate' | 'progress' | 'openRuns' | 'autoClue' | 'forced';
 
 export interface Elements {
   workspace: HTMLElement;
@@ -147,11 +147,14 @@ export class Editor implements PanelHost {
   private panel: Panel;
   private lastClick: { id: string; t: number } | null = null;
   private proposals: Proposal[] = [];
+  /** Pflicht-Fragekästchen (wird bei jedem Zeichnen neu berechnet) */
+  private forced: Pos[] = [];
   /** Leertaste wurde während des Haltens zum Verschieben benutzt */
   private spacePanned = false;
   /** Rechteck-Modus: Schloss aufgesperrt → Rahmen auch links/oben veränderbar */
   private frameUnlocked = false;
   private lockHover = false;
+  private forcedHover = false;
 
   constructor(private el: Elements) {
     this.p = loadPuzzle() ?? newPuzzle(DEFAULT_ROWS, DEFAULT_COLS);
@@ -211,6 +214,7 @@ export class Editor implements PanelHost {
         ? openRuns(this.p).map((run: Run) => ({ run, option: clueOptions(this.p, run)[0] ?? null }))
         : [];
     const stats = rect && this.settings.progress ? frameStats(this.p) : null;
+    this.forced = rect && this.settings.forced ? forcedClueCells(this.p) : [];
     // Rahmen-Vorschau: beim Ziehen am Rahmen oder wenn ein Wort rechts/unten hinausragt
     let framePreview: FrameBox | null = null;
     if (this.drag?.kind === 'frame') framePreview = this.drag.frame;
@@ -238,6 +242,7 @@ export class Editor implements PanelHost {
       moveBad: mv ? mv.result!.bad : [],
       conflicts: mv ? mv.result!.conflicts : [],
       ghost: this.ghost,
+      forced: this.forced,
       marquee: mq
         ? { x: Math.min(mq.a.x, mq.b.x), y: Math.min(mq.a.y, mq.b.y), w: Math.abs(mq.a.x - mq.b.x), h: Math.abs(mq.a.y - mq.b.y) }
         : null,
@@ -392,7 +397,8 @@ export class Editor implements PanelHost {
       <div class="prog-bar"><i style="width:${pct(st.filled, st.total)}%"></i></div>
       <div class="prog-row"><span>Doppelt geprüft</span><b>${pct(st.checked, st.letters)} %</b></div>
       <div class="prog-row"><span>Löcher</span><b>${st.holes.length}</b></div>
-      ${this.settings.openRuns ? `<div class="prog-row"><span>Offene Reihen</span><b>${open}</b></div>` : ''}`;
+      ${this.settings.openRuns ? `<div class="prog-row"><span>Offene Reihen</span><b>${open}</b></div>` : ''}
+      ${this.settings.forced ? `<div class="prog-row"><span>Pflicht-Fragekästchen</span><b>${this.forced.length}</b></div>` : ''}`;
   }
 
   private updateChrome(): void {
@@ -774,6 +780,10 @@ export class Editor implements PanelHost {
       if (d.shape) {
         d.merge = placeWithMerge(this.p, d.shape, { frameUnlocked: this.frameUnlocked });
         d.result = { ok: d.merge.ok, reason: d.merge.reason, badCells: d.merge.badCells };
+        const onForced = wordCells(d.shape).filter((c) => this.forced.some((f) => f.r === c.r && f.c === c.c));
+        if (d.result.ok && onForced.length) {
+          d.result = { ok: false, reason: 'Hier muss ein Fragekästchen hin (dunkles Feld mit ?)', badCells: onForced };
+        }
       } else {
         d.merge = undefined;
         d.result = { ok: false, reason: 'Vom + aus nach hinten (gerade) oder eine Spalte/Zeile daneben ziehen', badCells: [] };
@@ -939,6 +949,13 @@ export class Editor implements PanelHost {
     const cell = this.toCell(e.clientX, e.clientY);
     const isProp = this.proposals.some((x) => x.option && x.option.clue.r === cell.r && x.option.clue.c === cell.c);
     const onSelClue = !!info?.clueWords.some((w) => this.selIds.has(w.id));
+    if (this.forced.some((f) => f.r === cell.r && f.c === cell.c)) {
+      this.showHint('Pflicht-Fragekästchen: hier kann kein Buchstabe mehr stehen – von hier aus ziehen, um die Frage anzulegen');
+      this.forcedHover = true;
+    } else if (this.forcedHover) {
+      this.forcedHover = false;
+      this.showHint();
+    }
     cv.dataset.hover = onSelClue ? 'move' : info?.letterWords.length ? 'letter' : info?.clueWords.length || isProp ? 'clue' : 'empty';
   }
 
