@@ -329,14 +329,20 @@ export interface MergeResult {
  * würde, wächst es automatisch mit (z. B. KO → KO·B), sofern das erlaubt ist.
  */
 export function placeWithMerge(p: Puzzle, cand: WordShape, opts: { frameUnlocked?: boolean } = {}): MergeResult {
-  let q: Puzzle = p;
+  // Wird ein bestehendes Wort geändert (Längen-Anfasser), zählt es während der Prüfung nicht mit
+  let q: Puzzle = structuredClone(p);
+  const selfIdx = cand.id ? q.words.findIndex((w) => w.id === cand.id) : -1;
+  const self = selfIdx >= 0 ? q.words.splice(selfIdx, 1)[0] : undefined;
+  const done = (): Puzzle => {
+    if (self) q.words.splice(selfIdx, 0, self);
+    return q;
+  };
   const extended: { id: string; from: number; to: number }[] = [];
   const candKeys = new Set(wordCells(cand).map(posKey));
   for (let round = 0; round < 6; round++) {
     const r = checkPlacement(q, cand, opts);
-    if (r.ok) return { ok: true, badCells: [], puzzle: q, extended };
+    if (r.ok) return { ok: true, badCells: [], puzzle: done(), extended };
     if (r.otherFail || !r.extendIds?.length) return { ok: false, reason: r.reason, badCells: r.badCells, puzzle: p, extended: [] };
-    if (q === p) q = structuredClone(p);
     const idx = buildIndex(q);
     const isLetter = (k: string) => candKeys.has(k) || (idx.get(k)?.letterWords.length ?? 0) > 0;
     for (const id of r.extendIds) {

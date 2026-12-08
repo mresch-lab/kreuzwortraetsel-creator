@@ -58,6 +58,8 @@ Zellenmitte, dort die Spitze in Laufrichtung; Außenkante der Spitze bündig mit
 - Wörter dürfen nicht nahtlos an andere Buchstaben in derselben Zeile/Spalte anschließen.
   Ausnahme: Würde ein bestehendes Wort dadurch **am Ende** verlängert (z. B. KO + neues Feld + B),
   wächst es automatisch mit (KO → KO·B); die Vorschau zeigt das gestrichelt, danach Hinweis „Frage prüfen“.
+  Gilt auch für den Längen-Anfasser: Treffen sich zwei Wortenden in einem Feld (z. B. _L und ER), wächst beim
+  Verlängern des einen das andere mit (ELF / ERF…).
 
 ### Eingabe-Workflow
 
@@ -90,10 +92,10 @@ Zellenmitte, dort die Spitze in Laufrichtung; Außenkante der Spitze bündig mit
   **Offene Reihen** (Buchstabenreihen ohne Frage strichliert, Klick aufs „+“ setzt das Fragekästchen;
   **„+“ ziehen** setzt die Frage weiter weg und verlängert das Wort – gerade dahinter = gerader Pfeil,
   eine Spalte/Zeile daneben = geknickter Pfeil),
-  **Pflicht-Fragekästchen** (Standard an: leere Felder, die kein Buchstabe mehr sein können – weil sie ein
-  fertiges Wort verlängern würden oder eine Reihe ergäben, für die es keinen Platz für eine Frage gibt –
-  erscheinen sofort dunkel mit „?“; reine Anzeige, verschwindet von selbst, wenn sie nicht mehr gilt;
-  Buchstaben dort werden blockiert; von dort ziehen legt die Frage an),
+  **Pflicht-Fragekästchen** (Standard an: leere Felder, in die ein Fragekästchen gehört, erscheinen sofort
+  mit „?“; reine Anzeige, verschwindet von selbst, wenn sie nicht mehr gilt; von dort ziehen legt die Frage an.
+  Dunkel = dort kann wirklich kein Buchstabe stehen (keine Frage möglich) → Buchstaben blockiert.
+  Hellgrau = ein Buchstabe würde nur ein fertiges Wort verlängern → erlaubt, wenn man das bewusst tut),
   **Fragekästchen automatisch** (nur bei geschlossenen Reihen, die nicht mehr wachsen können, und nur
   wenn es genau einen Platz gibt; Standard aus),
   **Engpässe** (kommt mit dem Wörterbuch).

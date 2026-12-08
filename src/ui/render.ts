@@ -97,7 +97,7 @@ export interface RenderInput {
   /** Lösungsreihe: belegte Felder beim Verschieben */
   moveBadExtra: Pos[];
   /** Pflicht-Fragekästchen (Rechteck-Hilfe) */
-  forced: Pos[];
+  forced: (Pos & { hard: boolean })[];
   /** Rechteck-Hilfe Fortschritt: leere Felder im Rahmen */
   holes: Pos[] | null;
   proposals: Proposal[];
@@ -138,7 +138,7 @@ export function renderWorld(inp: RenderInput): string {
     const x = f.c * CELL;
     const y = f.r * CELL;
     out.push(
-      `<rect x="${x + 1}" y="${y + 1}" width="${CELL - 2}" height="${CELL - 2}" fill="url(#forced)" stroke="#16181d" stroke-width="1"/>` +
+      `<rect x="${x + 1}" y="${y + 1}" width="${CELL - 2}" height="${CELL - 2}" fill="url(#${f.hard ? 'forced' : 'forcedSoft'})" stroke="#16181d" stroke-width="1"/>` +
         `<text x="${x + CELL / 2}" y="${y + CELL / 2 + 5.5}" font-family="${esc(LETTER_FONT)}" font-size="15" font-weight="700" text-anchor="middle" fill="#ffffff" opacity="0.9">?</text>`,
     );
   }
@@ -520,7 +520,7 @@ export function handlePos(w: Word): { x: number; y: number } {
 }
 
 export function gridPatternDefs(): string {
-  return `<defs><pattern id="grid" width="${CELL}" height="${CELL}" patternUnits="userSpaceOnUse"><path d="M ${CELL} 0 L 0 0 0 ${CELL}" fill="none" stroke="${COLOR.gridLine}" stroke-width="1"/></pattern><pattern id="forced" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#3a3f4b"/><line x1="0" y1="0" x2="0" y2="6" stroke="#16181d" stroke-width="3"/></pattern><pattern id="holes" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="8" stroke="rgba(22,24,29,0.07)" stroke-width="2.5"/></pattern></defs>`;
+  return `<defs><pattern id="grid" width="${CELL}" height="${CELL}" patternUnits="userSpaceOnUse"><path d="M ${CELL} 0 L 0 0 0 ${CELL}" fill="none" stroke="${COLOR.gridLine}" stroke-width="1"/></pattern><pattern id="forcedSoft" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#8a909c"/><line x1="0" y1="0" x2="0" y2="6" stroke="#6b7280" stroke-width="3"/></pattern><pattern id="forced" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#3a3f4b"/><line x1="0" y1="0" x2="0" y2="6" stroke="#16181d" stroke-width="3"/></pattern><pattern id="holes" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="8" stroke="rgba(22,24,29,0.07)" stroke-width="2.5"/></pattern></defs>`;
 }
 
 export { key };

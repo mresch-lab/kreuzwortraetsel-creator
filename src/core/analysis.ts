@@ -125,18 +125,27 @@ export function extendRunShape(run: Run, t: Pos): WordShape | null {
  *  - ein fertiges Wort verlängern würde (z. B. unter dem T von ARMBRUST) oder
  *  - eine Buchstabenreihe ergäbe, für die es keinen Platz für eine Frage gibt.
  */
-export function forcedClueCells(p: Puzzle): Pos[] {
+/**
+ * hard = dort kann wirklich kein Buchstabe stehen (keine Frage möglich, oder es würden Wörter verschmelzen);
+ * soft = ein Buchstabe würde nur ein fertiges Wort am Ende verlängern – erlaubt, wenn man das Wort bewusst verlängert.
+ */
+export interface ForcedCell extends Pos {
+  hard: boolean;
+}
+
+export function forcedClueCells(p: Puzzle): ForcedCell[] {
   if (p.mode !== 'rect') return [];
   const idx = buildIndex(p);
   const isLetter = (r: number, c: number) => (idx.get(key(r, c))?.letterWords.length ?? 0) > 0;
-  const out: Pos[] = [];
+  const out: ForcedCell[] = [];
   const solRow = new Set(solutionRowCells(p).map(posKey));
   for (let r = 0; r < p.frame.rows; r++) {
     for (let c = 0; c < p.frame.cols; c++) {
       const info = idx.get(key(r, c));
       if (info && (info.clueWords.length || info.letterWords.length)) continue;
       if (solRow.has(key(r, c))) continue;
-      if (forcedAt(p, idx, isLetter, { r, c })) out.push({ r, c });
+      const f = forcedAt(p, idx, isLetter, { r, c });
+      if (f) out.push({ r, c, hard: f === 'hard' });
     }
   }
   return out;
@@ -147,7 +156,8 @@ function forcedAt(
   idx: ReturnType<typeof buildIndex>,
   isLetter: (r: number, c: number) => boolean,
   x: Pos,
-): boolean {
+): 'hard' | 'soft' | null {
+  let result: 'hard' | 'soft' | null = null;
   for (const dir of ['across', 'down'] as Dir[]) {
     const [dr, dc] = dir === 'across' ? [0, 1] : [1, 0];
     const cells: Pos[] = [];
@@ -175,13 +185,14 @@ function forcedAt(
       for (const w of words) {
         const wc = wordCells(w);
         const atEnd = wc[wc.length - 1].r + dr === x.r && wc[wc.length - 1].c + dc === x.c;
-        if (!atEnd || isComplete(p, w) || words.size > 1) return true;
+        if (!atEnd || words.size > 1) return 'hard';
+        if (isComplete(p, w)) result = 'soft';
       }
       continue;
     }
     // offene Reihe: gibt es irgendwo im Rahmen Platz für die Frage?
     const opts = clueOptions(p, { dir, cells }).filter((o) => inFrame(p, o.clue));
-    if (!opts.length) return true;
+    if (!opts.length) return 'hard';
   }
-  return false;
+  return result;
 }

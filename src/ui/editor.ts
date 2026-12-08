@@ -39,7 +39,7 @@ import {
   type WordShape,
 } from '../core/model';
 import { History } from '../core/history';
-import { clueOptions, extendRunShape, forcedClueCells, frameStats, isClosed, openRuns, type FrameStats, type Run } from '../core/analysis';
+import { clueOptions, extendRunShape, forcedClueCells, frameStats, isClosed, openRuns, type ForcedCell, type FrameStats, type Run } from '../core/analysis';
 import { collectLetters, isClip, makeClip, placeGroup, without, type Clip, type GroupResult } from '../core/group';
 import { CELL, fitClue, isSplit, loadHyphenation, wordIssues } from './layout';
 import { LOCK_POS, frameHandles, gridPatternDefs, handlePos, renderWorld, type FrameBox, type FrameEdge, type Preview, type Proposal } from './render';
@@ -99,7 +99,7 @@ type Drag =
     }
   | { kind: 'marquee'; a: { x: number; y: number }; b: { x: number; y: number }; start: Pos; half: 0 | 1; ids: Set<string> }
   | { kind: 'pan'; x: number; y: number; tx: number; ty: number }
-  | { kind: 'length'; wordId: string; shape: WordShape | null; result: PlacementResult | null }
+  | { kind: 'length'; wordId: string; shape: WordShape | null; result: PlacementResult | null; merge?: MergeResult }
   | { kind: 'frame'; edge: FrameEdge; frame: FrameBox }
   | { kind: 'solrow'; start: Pos; orig: Pos; ok: boolean; bad: Pos[] };
 
@@ -159,7 +159,7 @@ export class Editor implements PanelHost {
   private lastClick: { id: string; t: number } | null = null;
   private proposals: Proposal[] = [];
   /** Pflicht-Fragekästchen (wird bei jedem Zeichnen neu berechnet) */
-  private forced: Pos[] = [];
+  private forced: ForcedCell[] = [];
   /** Leertaste wurde während des Haltens zum Verschieben benutzt */
   private spacePanned = false;
   /** Rechteck-Modus: Schloss aufgesperrt → Rahmen auch links/oben veränderbar */
@@ -246,7 +246,12 @@ export class Editor implements PanelHost {
       preview = { shape: this.drag.shape, ok: this.drag.result.ok, badCells: this.drag.result.badCells, extraCells: extra };
     }
     if (this.drag?.kind === 'length' && this.drag.shape && this.drag.result) {
-      preview = { shape: this.drag.shape, ok: this.drag.result.ok, badCells: this.drag.result.badCells };
+      const extra: Pos[] = [];
+      for (const x of this.drag.merge?.ok ? this.drag.merge.extended : []) {
+        const ew = findWord(this.p, x.id);
+        if (ew) extra.push(...wordCells({ ...ew, length: x.to }).slice(x.from));
+      }
+      preview = { shape: this.drag.shape, ok: this.drag.result.ok, badCells: this.drag.result.badCells, extraCells: extra };
     }
     const rect = this.p.mode === 'rect';
     // Rechteck-Hilfen
@@ -835,7 +840,9 @@ export class Editor implements PanelHost {
       const len = Math.max(1, (w.dir === 'across' ? cell.c - s.c : cell.r - s.r) + 1);
       if (d.shape?.length !== len) {
         d.shape = { clue: w.clue, start: w.start, dir: w.dir, length: len, id: w.id };
-        d.result = checkPlacement(this.p, d.shape, { frameUnlocked: this.frameUnlocked });
+        // angrenzende Wörter wachsen mit, statt zu blockieren (z. B. _L → ELF und ER → ERF…)
+        d.merge = placeWithMerge(this.p, d.shape, { frameUnlocked: this.frameUnlocked });
+        d.result = { ok: d.merge.ok, reason: d.merge.reason, badCells: d.merge.badCells };
         this.showDragStatus(d.result);
         this.render();
       }
@@ -859,7 +866,7 @@ export class Editor implements PanelHost {
       if (d.shape) {
         d.merge = placeWithMerge(this.p, d.shape, { frameUnlocked: this.frameUnlocked });
         d.result = { ok: d.merge.ok, reason: d.merge.reason, badCells: d.merge.badCells };
-        const onForced = wordCells(d.shape).filter((c) => this.forced.some((f) => f.r === c.r && f.c === c.c));
+        const onForced = wordCells(d.shape).filter((c) => this.forced.some((f) => f.hard && f.r === c.r && f.c === c.c));
         if (d.result.ok && onForced.length) {
           d.result = { ok: false, reason: 'Hier muss ein Fragekästchen hin (dunkles Feld mit ?)', badCells: onForced };
         }
@@ -962,6 +969,11 @@ export class Editor implements PanelHost {
       const w = findWord(this.p, d.wordId);
       if (w && d.shape && d.result?.ok && d.shape.length !== w.length) {
         this.history.record(this.p);
+        if (d.merge?.extended.length) {
+          this.p = d.merge.puzzle;
+          const names = d.merge.extended.map((x) => `„${wordLetters(this.p, findWord(this.p, x.id)!).map((l) => l || '·').join('')}“`);
+          this.flash(`${names.join(', ')} wächst mit – Frage prüfen`, 6000);
+        }
         findWord(this.p, d.wordId)!.length = d.shape.length;
         pruneLetters(this.p);
         this.normalizeRect();
@@ -1002,9 +1014,10 @@ export class Editor implements PanelHost {
   }
 
   private showDragStatus(r: PlacementResult): void {
-    const m = this.drag?.kind === 'create' ? this.drag.merge : undefined;
-    if (r.ok && m?.extended.length) this.showHint('Loslassen: Wort anlegen – das angrenzende Wort wächst mit (gestrichelt)');
-    else if (r.ok) this.showHint('Loslassen, um das Wort anzulegen');
+    const m = this.drag?.kind === 'create' || this.drag?.kind === 'length' ? this.drag.merge : undefined;
+    const what = this.drag?.kind === 'length' ? 'Länge ändern' : 'Wort anlegen';
+    if (r.ok && m?.extended.length) this.showHint(`Loslassen: ${what} – das angrenzende Wort wächst mit (gestrichelt)`, true);
+    else if (r.ok) this.showHint(`Loslassen: ${what}`, true);
     else {
       this.el.status.textContent = r.reason ?? 'Nicht möglich';
       this.el.status.classList.add('flash');
@@ -1045,8 +1058,13 @@ export class Editor implements PanelHost {
     const cell = this.toCell(e.clientX, e.clientY);
     const isProp = this.proposals.some((x) => x.option && x.option.clue.r === cell.r && x.option.clue.c === cell.c);
     const onSelClue = !!info?.clueWords.some((w) => this.selIds.has(w.id));
-    if (this.forced.some((f) => f.r === cell.r && f.c === cell.c)) {
-      this.showHint('Pflicht-Fragekästchen: hier kann kein Buchstabe mehr stehen – von hier aus ziehen, um die Frage anzulegen');
+    const fc = this.forced.find((f) => f.r === cell.r && f.c === cell.c);
+    if (fc) {
+      this.showHint(
+        fc.hard
+          ? 'Pflicht-Fragekästchen: hier kann kein Buchstabe stehen – von hier aus ziehen, um die Frage anzulegen'
+          : 'Hier gehört ein Fragekästchen hin – außer du verlängerst das angrenzende Wort (Anfasser am Wortende); es wächst dann mit',
+      );
       this.forcedHover = true;
     } else if (this.forcedHover) {
       this.forcedHover = false;

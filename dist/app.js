@@ -191,14 +191,19 @@
     return { ok: bad.length === 0 && !reason, reason, badCells: bad, extendIds, otherFail };
   }
   function placeWithMerge(p, cand, opts = {}) {
-    let q = p;
+    let q = structuredClone(p);
+    const selfIdx = cand.id ? q.words.findIndex((w) => w.id === cand.id) : -1;
+    const self = selfIdx >= 0 ? q.words.splice(selfIdx, 1)[0] : void 0;
+    const done = () => {
+      if (self) q.words.splice(selfIdx, 0, self);
+      return q;
+    };
     const extended = [];
     const candKeys = new Set(wordCells(cand).map(posKey));
     for (let round = 0; round < 6; round++) {
       const r = checkPlacement(q, cand, opts);
-      if (r.ok) return { ok: true, badCells: [], puzzle: q, extended };
+      if (r.ok) return { ok: true, badCells: [], puzzle: done(), extended };
       if (r.otherFail || !r.extendIds?.length) return { ok: false, reason: r.reason, badCells: r.badCells, puzzle: p, extended: [] };
-      if (q === p) q = structuredClone(p);
       const idx = buildIndex(q);
       const isLetter = (k) => candKeys.has(k) || (idx.get(k)?.letterWords.length ?? 0) > 0;
       for (const id of r.extendIds) {
@@ -431,12 +436,14 @@
         const info = idx.get(key(r, c));
         if (info && (info.clueWords.length || info.letterWords.length)) continue;
         if (solRow.has(key(r, c))) continue;
-        if (forcedAt(p, idx, isLetter, { r, c })) out.push({ r, c });
+        const f = forcedAt(p, idx, isLetter, { r, c });
+        if (f) out.push({ r, c, hard: f === "hard" });
       }
     }
     return out;
   }
   function forcedAt(p, idx, isLetter, x) {
+    let result = null;
     for (const dir of ["across", "down"]) {
       const [dr, dc] = dir === "across" ? [0, 1] : [1, 0];
       const cells = [];
@@ -462,14 +469,15 @@
         for (const w of words) {
           const wc = wordCells(w);
           const atEnd = wc[wc.length - 1].r + dr === x.r && wc[wc.length - 1].c + dc === x.c;
-          if (!atEnd || isComplete(p, w) || words.size > 1) return true;
+          if (!atEnd || words.size > 1) return "hard";
+          if (isComplete(p, w)) result = "soft";
         }
         continue;
       }
       const opts = clueOptions(p, { dir, cells }).filter((o) => inFrame(p, o.clue));
-      if (!opts.length) return true;
+      if (!opts.length) return "hard";
     }
-    return false;
+    return result;
   }
 
   // src/core/group.ts
@@ -926,7 +934,7 @@
       const x = f.c * CELL;
       const y = f.r * CELL;
       out.push(
-        `<rect x="${x + 1}" y="${y + 1}" width="${CELL - 2}" height="${CELL - 2}" fill="url(#forced)" stroke="#16181d" stroke-width="1"/><text x="${x + CELL / 2}" y="${y + CELL / 2 + 5.5}" font-family="${esc(LETTER_FONT)}" font-size="15" font-weight="700" text-anchor="middle" fill="#ffffff" opacity="0.9">?</text>`
+        `<rect x="${x + 1}" y="${y + 1}" width="${CELL - 2}" height="${CELL - 2}" fill="url(#${f.hard ? "forced" : "forcedSoft"})" stroke="#16181d" stroke-width="1"/><text x="${x + CELL / 2}" y="${y + CELL / 2 + 5.5}" font-family="${esc(LETTER_FONT)}" font-size="15" font-weight="700" text-anchor="middle" fill="#ffffff" opacity="0.9">?</text>`
       );
     }
     for (const [k, info] of idx) {
@@ -1235,7 +1243,7 @@
     return w.dir === "across" ? { x: (last.c + 1) * CELL, y: last.r * CELL + CELL / 2 } : { x: last.c * CELL + CELL / 2, y: (last.r + 1) * CELL };
   }
   function gridPatternDefs() {
-    return `<defs><pattern id="grid" width="${CELL}" height="${CELL}" patternUnits="userSpaceOnUse"><path d="M ${CELL} 0 L 0 0 0 ${CELL}" fill="none" stroke="${COLOR.gridLine}" stroke-width="1"/></pattern><pattern id="forced" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#3a3f4b"/><line x1="0" y1="0" x2="0" y2="6" stroke="#16181d" stroke-width="3"/></pattern><pattern id="holes" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="8" stroke="rgba(22,24,29,0.07)" stroke-width="2.5"/></pattern></defs>`;
+    return `<defs><pattern id="grid" width="${CELL}" height="${CELL}" patternUnits="userSpaceOnUse"><path d="M ${CELL} 0 L 0 0 0 ${CELL}" fill="none" stroke="${COLOR.gridLine}" stroke-width="1"/></pattern><pattern id="forcedSoft" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#8a909c"/><line x1="0" y1="0" x2="0" y2="6" stroke="#6b7280" stroke-width="3"/></pattern><pattern id="forced" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#3a3f4b"/><line x1="0" y1="0" x2="0" y2="6" stroke="#16181d" stroke-width="3"/></pattern><pattern id="holes" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="8" stroke="rgba(22,24,29,0.07)" stroke-width="2.5"/></pattern></defs>`;
   }
 
   // src/ui/panel.ts
@@ -2334,7 +2342,12 @@ ${xref}
         preview = { shape: this.drag.shape, ok: this.drag.result.ok, badCells: this.drag.result.badCells, extraCells: extra };
       }
       if (this.drag?.kind === "length" && this.drag.shape && this.drag.result) {
-        preview = { shape: this.drag.shape, ok: this.drag.result.ok, badCells: this.drag.result.badCells };
+        const extra = [];
+        for (const x of this.drag.merge?.ok ? this.drag.merge.extended : []) {
+          const ew = findWord(this.p, x.id);
+          if (ew) extra.push(...wordCells({ ...ew, length: x.to }).slice(x.from));
+        }
+        preview = { shape: this.drag.shape, ok: this.drag.result.ok, badCells: this.drag.result.badCells, extraCells: extra };
       }
       const rect2 = this.p.mode === "rect";
       this.proposals = rect2 && this.settings.openRuns ? openRuns(this.p).map((run) => ({ run, option: clueOptions(this.p, run)[0] ?? null })) : [];
@@ -2862,7 +2875,8 @@ ${xref}
         const len = Math.max(1, (w.dir === "across" ? cell2.c - s.c : cell2.r - s.r) + 1);
         if (d.shape?.length !== len) {
           d.shape = { clue: w.clue, start: w.start, dir: w.dir, length: len, id: w.id };
-          d.result = checkPlacement(this.p, d.shape, { frameUnlocked: this.frameUnlocked });
+          d.merge = placeWithMerge(this.p, d.shape, { frameUnlocked: this.frameUnlocked });
+          d.result = { ok: d.merge.ok, reason: d.merge.reason, badCells: d.merge.badCells };
           this.showDragStatus(d.result);
           this.render();
         }
@@ -2885,7 +2899,7 @@ ${xref}
         if (d.shape) {
           d.merge = placeWithMerge(this.p, d.shape, { frameUnlocked: this.frameUnlocked });
           d.result = { ok: d.merge.ok, reason: d.merge.reason, badCells: d.merge.badCells };
-          const onForced = wordCells(d.shape).filter((c) => this.forced.some((f) => f.r === c.r && f.c === c.c));
+          const onForced = wordCells(d.shape).filter((c) => this.forced.some((f) => f.hard && f.r === c.r && f.c === c.c));
           if (d.result.ok && onForced.length) {
             d.result = { ok: false, reason: "Hier muss ein Fragek\xE4stchen hin (dunkles Feld mit ?)", badCells: onForced };
           }
@@ -2984,6 +2998,11 @@ ${xref}
         const w = findWord(this.p, d.wordId);
         if (w && d.shape && d.result?.ok && d.shape.length !== w.length) {
           this.history.record(this.p);
+          if (d.merge?.extended.length) {
+            this.p = d.merge.puzzle;
+            const names = d.merge.extended.map((x) => `\u201E${wordLetters(this.p, findWord(this.p, x.id)).map((l) => l || "\xB7").join("")}\u201C`);
+            this.flash(`${names.join(", ")} w\xE4chst mit \u2013 Frage pr\xFCfen`, 6e3);
+          }
           findWord(this.p, d.wordId).length = d.shape.length;
           pruneLetters(this.p);
           this.normalizeRect();
@@ -3019,9 +3038,10 @@ ${xref}
       }
     }
     showDragStatus(r) {
-      const m = this.drag?.kind === "create" ? this.drag.merge : void 0;
-      if (r.ok && m?.extended.length) this.showHint("Loslassen: Wort anlegen \u2013 das angrenzende Wort w\xE4chst mit (gestrichelt)");
-      else if (r.ok) this.showHint("Loslassen, um das Wort anzulegen");
+      const m = this.drag?.kind === "create" || this.drag?.kind === "length" ? this.drag.merge : void 0;
+      const what = this.drag?.kind === "length" ? "L\xE4nge \xE4ndern" : "Wort anlegen";
+      if (r.ok && m?.extended.length) this.showHint(`Loslassen: ${what} \u2013 das angrenzende Wort w\xE4chst mit (gestrichelt)`, true);
+      else if (r.ok) this.showHint(`Loslassen: ${what}`, true);
       else {
         this.el.status.textContent = r.reason ?? "Nicht m\xF6glich";
         this.el.status.classList.add("flash");
@@ -3061,8 +3081,11 @@ ${xref}
       const cell = this.toCell(e.clientX, e.clientY);
       const isProp = this.proposals.some((x) => x.option && x.option.clue.r === cell.r && x.option.clue.c === cell.c);
       const onSelClue = !!info?.clueWords.some((w) => this.selIds.has(w.id));
-      if (this.forced.some((f) => f.r === cell.r && f.c === cell.c)) {
-        this.showHint("Pflicht-Fragek\xE4stchen: hier kann kein Buchstabe mehr stehen \u2013 von hier aus ziehen, um die Frage anzulegen");
+      const fc = this.forced.find((f) => f.r === cell.r && f.c === cell.c);
+      if (fc) {
+        this.showHint(
+          fc.hard ? "Pflicht-Fragek\xE4stchen: hier kann kein Buchstabe stehen \u2013 von hier aus ziehen, um die Frage anzulegen" : "Hier geh\xF6rt ein Fragek\xE4stchen hin \u2013 au\xDFer du verl\xE4ngerst das angrenzende Wort (Anfasser am Wortende); es w\xE4chst dann mit"
+        );
         this.forcedHover = true;
       } else if (this.forcedHover) {
         this.forcedHover = false;
