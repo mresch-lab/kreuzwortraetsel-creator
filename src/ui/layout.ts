@@ -103,7 +103,7 @@ export const SOL = {
   numRight: 37.8, // rechte Kante der Zahl
   numY: 37.8, // Grundlinie der Zahl
   numSize: 11.5,
-  numHalo: 3, // Breite des Randes um die Zahl
+  numPad: 1.8, // freier Rand um die Zahl (Rechteck in Hintergrundfarbe, unterbricht den Kreis gleichmäßig)
   numDigitW: 0.556, // Ziffernbreite (× Schriftgröße), für die Fläche hinter mehrstelligen Zahlen
   numCapH: 0.72, // Ziffernhöhe (× Schriftgröße)
   /** Abstand Rätsel → Lösungszeile darunter */

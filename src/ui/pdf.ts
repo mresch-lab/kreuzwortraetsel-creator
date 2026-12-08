@@ -159,15 +159,14 @@ function drawPage(pg: PdfPage, p: Puzzle, o: PdfOptions, cell: number, solution:
       const num = String(i + 1);
       const nx = x + (SOL.numRight - measureBold(num, SOL.numSize)) * k;
       const ny = y + SOL.numY * k;
-      // Fläche hinter der Zahl (auch zwischen den Ziffern) und Rand in Hintergrundfarbe
-      const bw = num.length * SOL.numDigitW * SOL.numSize * k;
-      const bh = SOL.numCapH * SOL.numSize * k;
-      if (sol.color) pg.fillHex(sol.color).strokeHex(sol.color);
-      else pg.fillColor(1).strokeColor(1);
-      pg.rect(x + SOL.numRight * k - bw, ny - bh, bw, bh, 'fill');
-      pg.lineWidth(SOL.numHalo * k).textOutline(nx, ny, num, 'bold', SOL.numSize * k);
+      // Rechteck in Hintergrundfarbe hinter der Zahl unterbricht den Kreis gleichmäßig
+      const pad = SOL.numPad * k;
+      const bw = num.length * SOL.numDigitW * SOL.numSize * k + 2 * pad;
+      const bh = SOL.numCapH * SOL.numSize * k + 2 * pad;
+      if (sol.color) pg.fillHex(sol.color);
+      else pg.fillColor(1);
+      pg.rect(x + SOL.numRight * k + pad - bw, ny + pad - bh, bw, bh, 'fill');
       pg.fillColor(0).text(nx, ny, num, 'bold', SOL.numSize * k);
-      pg.strokeColor(0);
     });
     pg.lineWidth(PDF.gridLine).strokeColor(0);
     drawSolutionRow(pg, p, a, X, Y, k, cell, solution);

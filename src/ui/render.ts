@@ -259,15 +259,16 @@ export function renderWorld(inp: RenderInput): string {
   return out.join('');
 }
 
-/** Kreis um den Buchstaben, Nummer rechts unten; der Rand der Zahl (Hintergrundfarbe) überdeckt den Kreis. */
+/** Kreis um den Buchstaben, Nummer rechts unten; ein Rechteck in Hintergrundfarbe hinter der Zahl
+ *  unterbricht den Kreis gleichmäßig (unabhängig von der Form der Ziffern). */
 export function solutionMark(x: number, y: number, n: number, bg: string): string {
-  // Fläche hinter der Zahl, damit der Kreis auch zwischen den Ziffern verdeckt ist
-  const w = String(n).length * SOL.numDigitW * SOL.numSize;
-  const h = SOL.numCapH * SOL.numSize;
+  const pad = SOL.numPad;
+  const w = String(n).length * SOL.numDigitW * SOL.numSize + 2 * pad;
+  const h = SOL.numCapH * SOL.numSize + 2 * pad;
   return (
     `<circle cx="${x + SOL.cx}" cy="${y + SOL.cy}" r="${SOL.r}" fill="none" stroke="${COLOR.ink}" stroke-width="${SOL.stroke}" pointer-events="none"/>` +
-    `<rect x="${x + SOL.numRight - w}" y="${y + SOL.numY - h}" width="${w}" height="${h}" fill="${bg}" pointer-events="none"/>` +
-    `<text x="${x + SOL.numRight}" y="${y + SOL.numY}" font-family="${esc(LETTER_FONT)}" font-size="${SOL.numSize}" font-weight="700" text-anchor="end" fill="${COLOR.ink}" stroke="${bg}" stroke-width="${SOL.numHalo}" stroke-linejoin="round" paint-order="stroke" pointer-events="none">${n}</text>`
+    `<rect x="${x + SOL.numRight + pad - w}" y="${y + SOL.numY + pad - h}" width="${w}" height="${h}" rx="${pad}" fill="${bg}" pointer-events="none"/>` +
+    `<text x="${x + SOL.numRight}" y="${y + SOL.numY}" font-family="${esc(LETTER_FONT)}" font-size="${SOL.numSize}" font-weight="700" text-anchor="end" fill="${COLOR.ink}" pointer-events="none">${n}</text>`
   );
 }
 

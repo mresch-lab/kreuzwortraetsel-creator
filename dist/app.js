@@ -923,8 +923,8 @@
     numY: 37.8,
     // Grundlinie der Zahl
     numSize: 11.5,
-    numHalo: 3,
-    // Breite des Randes um die Zahl
+    numPad: 1.8,
+    // freier Rand um die Zahl (Rechteck in Hintergrundfarbe, unterbricht den Kreis gleichmäßig)
     numDigitW: 0.556,
     // Ziffernbreite (× Schriftgröße), für die Fläche hinter mehrstelligen Zahlen
     numCapH: 0.72,
@@ -1128,9 +1128,10 @@
     return out.join("");
   }
   function solutionMark(x, y, n2, bg) {
-    const w = String(n2).length * SOL.numDigitW * SOL.numSize;
-    const h = SOL.numCapH * SOL.numSize;
-    return `<circle cx="${x + SOL.cx}" cy="${y + SOL.cy}" r="${SOL.r}" fill="none" stroke="${COLOR.ink}" stroke-width="${SOL.stroke}" pointer-events="none"/><rect x="${x + SOL.numRight - w}" y="${y + SOL.numY - h}" width="${w}" height="${h}" fill="${bg}" pointer-events="none"/><text x="${x + SOL.numRight}" y="${y + SOL.numY}" font-family="${esc(LETTER_FONT)}" font-size="${SOL.numSize}" font-weight="700" text-anchor="end" fill="${COLOR.ink}" stroke="${bg}" stroke-width="${SOL.numHalo}" stroke-linejoin="round" paint-order="stroke" pointer-events="none">${n2}</text>`;
+    const pad = SOL.numPad;
+    const w = String(n2).length * SOL.numDigitW * SOL.numSize + 2 * pad;
+    const h = SOL.numCapH * SOL.numSize + 2 * pad;
+    return `<circle cx="${x + SOL.cx}" cy="${y + SOL.cy}" r="${SOL.r}" fill="none" stroke="${COLOR.ink}" stroke-width="${SOL.stroke}" pointer-events="none"/><rect x="${x + SOL.numRight + pad - w}" y="${y + SOL.numY + pad - h}" width="${w}" height="${h}" rx="${pad}" fill="${bg}" pointer-events="none"/><text x="${x + SOL.numRight}" y="${y + SOL.numY}" font-family="${esc(LETTER_FONT)}" font-size="${SOL.numSize}" font-weight="700" text-anchor="end" fill="${COLOR.ink}" pointer-events="none">${n2}</text>`;
   }
   function solutionRowFor(p) {
     const a = puzzleArea(p) ?? { minR: 0, minC: 0, maxR: p.frame.rows - 1, maxC: p.frame.cols - 1 };
@@ -2354,14 +2355,13 @@ ${xref}
         const num = String(i + 1);
         const nx = x + (SOL.numRight - measureBold(num, SOL.numSize)) * k;
         const ny = y + SOL.numY * k;
-        const bw = num.length * SOL.numDigitW * SOL.numSize * k;
-        const bh = SOL.numCapH * SOL.numSize * k;
-        if (sol.color) pg.fillHex(sol.color).strokeHex(sol.color);
-        else pg.fillColor(1).strokeColor(1);
-        pg.rect(x + SOL.numRight * k - bw, ny - bh, bw, bh, "fill");
-        pg.lineWidth(SOL.numHalo * k).textOutline(nx, ny, num, "bold", SOL.numSize * k);
+        const pad = SOL.numPad * k;
+        const bw = num.length * SOL.numDigitW * SOL.numSize * k + 2 * pad;
+        const bh = SOL.numCapH * SOL.numSize * k + 2 * pad;
+        if (sol.color) pg.fillHex(sol.color);
+        else pg.fillColor(1);
+        pg.rect(x + SOL.numRight * k + pad - bw, ny + pad - bh, bw, bh, "fill");
         pg.fillColor(0).text(nx, ny, num, "bold", SOL.numSize * k);
-        pg.strokeColor(0);
       });
       pg.lineWidth(PDF.gridLine).strokeColor(0);
       drawSolutionRow(pg, p, a, X, Y, k, cell, solution);
