@@ -2,11 +2,11 @@
  * PDF-Export (A4, fixe Millimeter-Maße): Rätselseite und/oder Lösungsseite in einer Datei.
  */
 import { buildIndex, isStraight, startPos, wordsAtClue, type BlockStyle, type Puzzle, type Word } from '../core/model';
-import { filledCells, fillOf, puzzleArea } from '../core/fill';
+import { darkEdges, filledCells, fillOf, puzzleArea } from '../core/fill';
 import { plainText } from '../core/textfit';
 import { A4, PdfDocument, type PdfPage } from '../core/pdfwriter';
-import { CELL, SOL, clueTextBox, fitClueWith, solRowBox, type SolRow } from './layout';
-import { solutionRowFor } from './render';
+import { CELL, SOL, clueTextBox, fitClueWith, solNumBox, solRowBox, type SolRow } from './layout';
+import { DARK_GAP, solutionRowFor } from './render';
 
 // ---- Stellschrauben (Millimeter) ----
 export const PDF = {
@@ -160,12 +160,10 @@ function drawPage(pg: PdfPage, p: Puzzle, o: PdfOptions, cell: number, solution:
       const nx = x + (SOL.numRight - measureBold(num, SOL.numSize)) * k;
       const ny = y + SOL.numY * k;
       // Rechteck in Hintergrundfarbe hinter der Zahl unterbricht den Kreis gleichmäßig
-      const pad = SOL.numPad * k;
-      const bw = num.length * SOL.numDigitW * SOL.numSize * k + 2 * pad;
-      const bh = SOL.numCapH * SOL.numSize * k + 2 * pad;
+      const nb = solNumBox(i + 1);
       if (sol.color) pg.fillHex(sol.color);
       else pg.fillColor(1);
-      pg.rect(x + SOL.numRight * k + pad - bw, ny + pad - bh, bw, bh, 'fill');
+      pg.rect(x + nb.x * k, y + nb.y * k, nb.w * k, nb.h * k, 'fill');
       pg.fillColor(0).text(nx, ny, num, 'bold', SOL.numSize * k);
     });
     pg.lineWidth(PDF.gridLine).strokeColor(0);
@@ -206,6 +204,16 @@ function drawPage(pg: PdfPage, p: Puzzle, o: PdfOptions, cell: number, solution:
       });
     });
   }
+
+  // Weiße Trennlinien zwischen benachbarten dunklen Feldern
+  pg.strokeColor(1).lineWidth(DARK_GAP * k);
+  for (const e of darkEdges(p)) {
+    const x = (e.c + 1) * CELL;
+    const y = (e.r + 1) * CELL;
+    if (e.side === 'right') pg.line(X(x), Y(e.r * CELL), X(x), Y(y));
+    else pg.line(X(e.c * CELL), Y(y), X(x), Y(y));
+  }
+  pg.strokeColor(0).lineWidth(PDF.gridLine);
 
   // Pfeile
   pg.fillColor(0);

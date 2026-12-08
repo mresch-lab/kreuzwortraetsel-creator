@@ -190,6 +190,11 @@ Deshalb können sie gefüllt werden – schraffiert (Standard), schwarz oder gra
 - Die Einstellung gehört zum Rätsel (wird mitgespeichert) und wird für neue/generierte Rätsel übernommen.
 - Sperrfelder zählen bei den Rechteck-Hilfen als „kein Buchstabe“ (kein Loch, kein Pflicht-Fragekästchen).
 
+### Benachbarte Fragekästchen
+
+Zwischen zwei aneinandergrenzenden dunklen Feldern (Fragekästchen, schwarze Sperrfelder) steht eine
+schmale **weiße Trennlinie** wie im Druck – im Editor und im PDF.
+
 ### Markierungen
 
 Nicht durch kräftiges Einfärben, **niemals rot**. Rahmen oder dezente Hinterlegung.

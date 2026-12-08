@@ -437,6 +437,18 @@
     if (!p.blocked.length) delete p.blocked;
     return on;
   }
+  function darkEdges(p) {
+    const dark = /* @__PURE__ */ new Set();
+    for (const w of p.words) dark.add(key(w.clue.r, w.clue.c));
+    if (fillOf(p).style === "black") for (const f of filledCells(p)) dark.add(key(f.r, f.c));
+    const out = [];
+    for (const k of dark) {
+      const { r, c } = toPos(k);
+      if (dark.has(key(r, c + 1))) out.push({ r, c, side: "right" });
+      if (dark.has(key(r + 1, c))) out.push({ r, c, side: "below" });
+    }
+    return out;
+  }
 
   // src/core/analysis.ts
   function openRuns(p) {
@@ -925,6 +937,8 @@
     numSize: 11.5,
     numPad: 1.8,
     // freier Rand um die Zahl (Rechteck in Hintergrundfarbe, unterbricht den Kreis gleichmäßig)
+    numEdge: 1,
+    // Abstand der Fläche zum Feldrand (damit die Rahmenlinie frei bleibt)
     numDigitW: 0.556,
     // Ziffernbreite (× Schriftgröße), für die Fläche hinter mehrstelligen Zahlen
     numCapH: 0.72,
@@ -938,6 +952,14 @@
     /** Breite der Beschriftung vor der Lösungszeile unter dem Rätsel */
     labelWidth: 120
   };
+  function solNumBox(n2) {
+    const pad = SOL.numPad;
+    const x1 = Math.min(SOL.numRight + pad, CELL - SOL.numEdge);
+    const y1 = Math.min(SOL.numY + pad, CELL - SOL.numEdge);
+    const x0 = SOL.numRight - String(n2).length * SOL.numDigitW * SOL.numSize - pad;
+    const y0 = SOL.numY - SOL.numCapH * SOL.numSize - pad;
+    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+  }
   var SOL_COLORS = [
     { name: "keine", value: null },
     { name: "Orange", value: "#f0a04b" },
@@ -1021,6 +1043,7 @@
     hatch: "#16181d"
     // Schraffur-Linien
   };
+  var DARK_GAP = 1.4;
   var HATCH_STEP = 8;
   var LETTER_SIZE = 22;
   var LETTER_BASELINE = LETTER_SIZE * 0.36;
@@ -1092,6 +1115,13 @@
       seenClue.add(ck);
       out.push(renderClueCell(p, w.clue, inp));
     }
+    for (const e of darkEdges(p)) {
+      const x = (e.c + 1) * CELL;
+      const y = (e.r + 1) * CELL;
+      out.push(
+        e.side === "right" ? `<line x1="${x}" y1="${e.r * CELL}" x2="${x}" y2="${y}" stroke="#fff" stroke-width="${DARK_GAP}"/>` : `<line x1="${e.c * CELL}" y1="${y}" x2="${x}" y2="${y}" stroke="#fff" stroke-width="${DARK_GAP}"/>`
+      );
+    }
     for (const w of p.words) {
       const ws = wordsAtClue(p, w.clue);
       out.push(renderArrow(w, ws.length > 1 ? ws.findIndex((x) => x.id === w.id) : -1));
@@ -1128,10 +1158,8 @@
     return out.join("");
   }
   function solutionMark(x, y, n2, bg) {
-    const pad = SOL.numPad;
-    const w = String(n2).length * SOL.numDigitW * SOL.numSize + 2 * pad;
-    const h = SOL.numCapH * SOL.numSize + 2 * pad;
-    return `<circle cx="${x + SOL.cx}" cy="${y + SOL.cy}" r="${SOL.r}" fill="none" stroke="${COLOR.ink}" stroke-width="${SOL.stroke}" pointer-events="none"/><rect x="${x + SOL.numRight + pad - w}" y="${y + SOL.numY + pad - h}" width="${w}" height="${h}" rx="${pad}" fill="${bg}" pointer-events="none"/><text x="${x + SOL.numRight}" y="${y + SOL.numY}" font-family="${esc(LETTER_FONT)}" font-size="${SOL.numSize}" font-weight="700" text-anchor="end" fill="${COLOR.ink}" pointer-events="none">${n2}</text>`;
+    const b = solNumBox(n2);
+    return `<circle cx="${x + SOL.cx}" cy="${y + SOL.cy}" r="${SOL.r}" fill="none" stroke="${COLOR.ink}" stroke-width="${SOL.stroke}" pointer-events="none"/><rect x="${x + b.x}" y="${y + b.y}" width="${b.w}" height="${b.h}" rx="${SOL.numPad}" fill="${bg}" pointer-events="none"/><text x="${x + SOL.numRight}" y="${y + SOL.numY}" font-family="${esc(LETTER_FONT)}" font-size="${SOL.numSize}" font-weight="700" text-anchor="end" fill="${COLOR.ink}" pointer-events="none">${n2}</text>`;
   }
   function solutionRowFor(p) {
     const a = puzzleArea(p) ?? { minR: 0, minC: 0, maxR: p.frame.rows - 1, maxC: p.frame.cols - 1 };
@@ -2355,12 +2383,10 @@ ${xref}
         const num = String(i + 1);
         const nx = x + (SOL.numRight - measureBold(num, SOL.numSize)) * k;
         const ny = y + SOL.numY * k;
-        const pad = SOL.numPad * k;
-        const bw = num.length * SOL.numDigitW * SOL.numSize * k + 2 * pad;
-        const bh = SOL.numCapH * SOL.numSize * k + 2 * pad;
+        const nb = solNumBox(i + 1);
         if (sol.color) pg.fillHex(sol.color);
         else pg.fillColor(1);
-        pg.rect(x + SOL.numRight * k + pad - bw, ny + pad - bh, bw, bh, "fill");
+        pg.rect(x + nb.x * k, y + nb.y * k, nb.w * k, nb.h * k, "fill");
         pg.fillColor(0).text(nx, ny, num, "bold", SOL.numSize * k);
       });
       pg.lineWidth(PDF.gridLine).strokeColor(0);
@@ -2399,6 +2425,14 @@ ${xref}
         });
       });
     }
+    pg.strokeColor(1).lineWidth(DARK_GAP * k);
+    for (const e of darkEdges(p)) {
+      const x = (e.c + 1) * CELL;
+      const y = (e.r + 1) * CELL;
+      if (e.side === "right") pg.line(X(x), Y(e.r * CELL), X(x), Y(y));
+      else pg.line(X(e.c * CELL), Y(y), X(x), Y(y));
+    }
+    pg.strokeColor(0).lineWidth(PDF.gridLine);
     pg.fillColor(0);
     for (const w of p.words) {
       const ws = wordsAtClue(p, w.clue);

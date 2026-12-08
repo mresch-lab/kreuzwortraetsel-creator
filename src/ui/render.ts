@@ -20,9 +20,9 @@ import {
 } from '../core/model';
 import { plainText } from '../core/textfit';
 import type { Run } from '../core/analysis';
-import { filledCells, fillOf, puzzleArea } from '../core/fill';
+import { darkEdges, filledCells, fillOf, puzzleArea } from '../core/fill';
 import type { Conflict } from '../core/group';
-import { CELL, CLUE_FONT, CLUE_WEIGHT, LETTER_FONT, SOL, clueTextBox, fitClue, solutionRowLayout, wordIssues, type SolRow } from './layout';
+import { CELL, CLUE_FONT, CLUE_WEIGHT, LETTER_FONT, SOL, clueTextBox, fitClue, solNumBox, solutionRowLayout, wordIssues, type SolRow } from './layout';
 
 // ---- Farben (bewusst kein Rot) ----
 const COLOR = {
@@ -42,6 +42,8 @@ const COLOR = {
   blockGray: '#c7cbd2', // Sperrfeld grau
   hatch: '#16181d', // Schraffur-Linien
 };
+/** Breite der weißen Trennlinie zwischen benachbarten Fragekästchen */
+export const DARK_GAP = 1.4;
 /** Schraffur: Linienabstand (Feld = 40 → 5 Linien pro Feld, wie im PDF) */
 const HATCH_STEP = 8;
 
@@ -208,6 +210,17 @@ export function renderWorld(inp: RenderInput): string {
     out.push(renderClueCell(p, w.clue, inp));
   }
 
+  // Weiße Trennlinien zwischen benachbarten dunklen Feldern
+  for (const e of darkEdges(p)) {
+    const x = (e.c + 1) * CELL;
+    const y = (e.r + 1) * CELL;
+    out.push(
+      e.side === 'right'
+        ? `<line x1="${x}" y1="${e.r * CELL}" x2="${x}" y2="${y}" stroke="#fff" stroke-width="${DARK_GAP}"/>`
+        : `<line x1="${e.c * CELL}" y1="${y}" x2="${x}" y2="${y}" stroke="#fff" stroke-width="${DARK_GAP}"/>`,
+    );
+  }
+
   // 6) Pfeile
   for (const w of p.words) {
     const ws = wordsAtClue(p, w.clue);
@@ -262,12 +275,10 @@ export function renderWorld(inp: RenderInput): string {
 /** Kreis um den Buchstaben, Nummer rechts unten; ein Rechteck in Hintergrundfarbe hinter der Zahl
  *  unterbricht den Kreis gleichmäßig (unabhängig von der Form der Ziffern). */
 export function solutionMark(x: number, y: number, n: number, bg: string): string {
-  const pad = SOL.numPad;
-  const w = String(n).length * SOL.numDigitW * SOL.numSize + 2 * pad;
-  const h = SOL.numCapH * SOL.numSize + 2 * pad;
+  const b = solNumBox(n);
   return (
     `<circle cx="${x + SOL.cx}" cy="${y + SOL.cy}" r="${SOL.r}" fill="none" stroke="${COLOR.ink}" stroke-width="${SOL.stroke}" pointer-events="none"/>` +
-    `<rect x="${x + SOL.numRight + pad - w}" y="${y + SOL.numY + pad - h}" width="${w}" height="${h}" rx="${pad}" fill="${bg}" pointer-events="none"/>` +
+    `<rect x="${x + b.x}" y="${y + b.y}" width="${b.w}" height="${b.h}" rx="${SOL.numPad}" fill="${bg}" pointer-events="none"/>` +
     `<text x="${x + SOL.numRight}" y="${y + SOL.numY}" font-family="${esc(LETTER_FONT)}" font-size="${SOL.numSize}" font-weight="700" text-anchor="end" fill="${COLOR.ink}" pointer-events="none">${n}</text>`
   );
 }

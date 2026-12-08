@@ -104,6 +104,7 @@ export const SOL = {
   numY: 37.8, // Grundlinie der Zahl
   numSize: 11.5,
   numPad: 1.8, // freier Rand um die Zahl (Rechteck in Hintergrundfarbe, unterbricht den Kreis gleichmäßig)
+  numEdge: 1, // Abstand der Fläche zum Feldrand (damit die Rahmenlinie frei bleibt)
   numDigitW: 0.556, // Ziffernbreite (× Schriftgröße), für die Fläche hinter mehrstelligen Zahlen
   numCapH: 0.72, // Ziffernhöhe (× Schriftgröße)
   /** Abstand Rätsel → Lösungszeile darunter */
@@ -115,6 +116,17 @@ export const SOL = {
   /** Breite der Beschriftung vor der Lösungszeile unter dem Rätsel */
   labelWidth: 120,
 };
+
+/** Fläche hinter der Nummer eines Lösungsfelds (relativ zur Feldecke, Zeichen-Einheiten);
+ *  reicht nie bis an die Rahmenlinie des Feldes. */
+export function solNumBox(n: number): { x: number; y: number; w: number; h: number } {
+  const pad = SOL.numPad;
+  const x1 = Math.min(SOL.numRight + pad, CELL - SOL.numEdge);
+  const y1 = Math.min(SOL.numY + pad, CELL - SOL.numEdge);
+  const x0 = SOL.numRight - String(n).length * SOL.numDigitW * SOL.numSize - pad;
+  const y0 = SOL.numY - SOL.numCapH * SOL.numSize - pad;
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
 
 /** Farben zum Einfärben der Lösungsfelder (bewusst kein Rot) */
 export const SOL_COLORS: { name: string; value: string | null }[] = [

@@ -109,3 +109,21 @@ export function toggleBlocked(p: Puzzle, pos: Pos): boolean {
   if (!p.blocked.length) delete p.blocked;
   return on;
 }
+
+/**
+ * Kanten zwischen zwei benachbarten dunklen Feldern (Fragekästchen, schwarze Sperrfelder).
+ * Dort kommt eine weiße Trennlinie hin, damit man die Felder auseinanderhalten kann.
+ * Jede Kante einmal: zum rechten bzw. unteren Nachbarn.
+ */
+export function darkEdges(p: Puzzle): { r: number; c: number; side: 'right' | 'below' }[] {
+  const dark = new Set<string>();
+  for (const w of p.words) dark.add(key(w.clue.r, w.clue.c));
+  if (fillOf(p).style === 'black') for (const f of filledCells(p)) dark.add(key(f.r, f.c));
+  const out: { r: number; c: number; side: 'right' | 'below' }[] = [];
+  for (const k of dark) {
+    const { r, c } = toPos(k);
+    if (dark.has(key(r, c + 1))) out.push({ r, c, side: 'right' });
+    if (dark.has(key(r + 1, c))) out.push({ r, c, side: 'below' });
+  }
+  return out;
+}
