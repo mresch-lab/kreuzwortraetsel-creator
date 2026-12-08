@@ -116,6 +116,14 @@ Zellenmitte, dort die Spitze in Laufrichtung; Außenkante der Spitze bündig mit
   erzeugt mit `scripts/build-wordlist.py`, kleine Sperrliste `scripts/blocklist.txt`. Wird erst bei Bedarf geladen.
   Schwäche: Untertitel enthalten auch Namen und gebeugte Formen – Qualität später mit weiteren freien Quellen verbessern.
 
+### PDF-Export
+
+- Knopf „PDF“: A4, fixe Millimeter-Maße, Rätsel- und/oder Lösungsseite **in einer Datei**.
+- Optionaler Titel (wird im Rätsel gespeichert), Feldgröße automatisch (max. 12 mm) oder frei wählbar;
+  Warnung, wenn es nicht auf A4 passt oder Wörter noch Hinweise haben.
+- Gedruckt wird beim Rechteck-Rätsel der Rahmen (mit Außenrahmen), beim freien Rätsel der Bereich der Wörter.
+- Eigener kleiner PDF-Schreiber (Helvetica, schmal gezogen für die Fragen), keine Bibliothek.
+
 ### Fragenliste
 
 - Ein-/ausklappbares Seitenpanel rechts (Icon in der Werkzeugleiste).
@@ -140,7 +148,6 @@ Nicht durch kräftiges Einfärben, **niemals rot**. Rahmen oder dezente Hinterle
   Keine Kreuzworträtsel-Seiten auslesen.
 - **Engpässe** anzeigen (Felder, für die kaum noch Wörter passen).
 - **Lösungswort**: Buchstaben umkreist mit Zahl links oben, Lösungszeile; Lösungswort vorgeben oder frei markieren.
-- **Export**: A4-PDF mit fixen Millimeter-Maßen, Lösungsblatt.
 - **Online lösen** im Browser.
 - **Teilen** per Link mit zufälliger ID (braucht kleines Backend).
 - Umschreibungs-Vorschläge (OpenThesaurus), eigene Themenlisten.

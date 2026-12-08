@@ -159,8 +159,8 @@
       const last = cells[cells.length - 1];
       const before = { r: first.r - st.r, c: first.c - st.c };
       const after = { r: last.r + st.r, c: last.c + st.c };
-      for (const n of [before, after]) {
-        if (isLetter(posKey(n))) fail("Das Wort w\xFCrde nahtlos an andere Buchstaben anschlie\xDFen", n);
+      for (const n2 of [before, after]) {
+        if (isLetter(posKey(n2))) fail("Das Wort w\xFCrde nahtlos an andere Buchstaben anschlie\xDFen", n2);
       }
     }
     for (const w of p.words) {
@@ -357,11 +357,11 @@
       for (let c = 0; c < p.frame.cols; c++) {
         const info = idx.get(key(r, c));
         const isClue = !!info?.clueWords.length;
-        const n = info?.letterWords.length ?? 0;
-        if (isClue || n) filled++;
+        const n2 = info?.letterWords.length ?? 0;
+        if (isClue || n2) filled++;
         else holes.push({ r, c });
-        if (n) letters++;
-        if (n >= 2) checked++;
+        if (n2) letters++;
+        if (n2 >= 2) checked++;
       }
     }
     return { total: p.frame.rows * p.frame.cols, filled, letters, checked, holes };
@@ -530,10 +530,10 @@
               segs = [];
               break;
             }
-            let n = chars.length - 1;
-            while (n > 1 && !fits(chars.slice(0, n).join("") + "-")) n--;
-            lines.push(chars.slice(0, n).join("") + "-");
-            segs = [{ text: chars.slice(n).join(""), soft: false }];
+            let n2 = chars.length - 1;
+            while (n2 > 1 && !fits(chars.slice(0, n2).join("") + "-")) n2--;
+            lines.push(chars.slice(0, n2).join("") + "-");
+            segs = [{ text: chars.slice(n2).join(""), soft: false }];
           }
         }
       }
@@ -579,18 +579,25 @@
     return v;
   }
   var fitCache = /* @__PURE__ */ new Map();
+  function clueFitOptions(split) {
+    return {
+      maxSize: split ? 7.5 : 9,
+      // geteilte Kästchen etwas kleiner
+      minSize: split ? 6 : 6.5,
+      // kleiner wäre im Druck kaum lesbar
+      step: 0.25,
+      lineHeight: 1.08
+    };
+  }
+  function fitClueWith(text, split, m) {
+    const b = clueTextBox(split, 0);
+    return fitText(text, b.w, b.h, m, clueFitOptions(split));
+  }
   function fitClue(text, split) {
     const k = `${split ? 1 : 0}|${text}`;
     let r = fitCache.get(k);
     if (!r) {
-      const b = clueTextBox(split, 0);
-      r = fitText(text, b.w, b.h, measure, {
-        maxSize: split ? 7.5 : 9,
-        minSize: split ? 6 : 6.5,
-        // kleiner wäre im Druck kaum lesbar
-        step: 0.25,
-        lineHeight: 1.08
-      });
+      r = fitClueWith(text, split, measure);
       if (fitCache.size > 5e3) fitCache.clear();
       fitCache.set(k, r);
     }
@@ -629,6 +636,8 @@
     warn: "#e0a100",
     warnSoft: "rgba(224,161,0,0.18)"
   };
+  var LETTER_SIZE = 22;
+  var LETTER_BASELINE = LETTER_SIZE * 0.36;
   var PAD = 6;
   var LOCK_POS = { x: -15, y: -15 };
   var esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -666,12 +675,12 @@
       if (!ch) continue;
       const [r, c] = k.split(",").map(Number);
       out.push(
-        `<text x="${c * CELL + CELL / 2}" y="${r * CELL + CELL / 2 + 1}" class="letter" font-family="${esc(LETTER_FONT)}" font-size="22" font-weight="600" text-anchor="middle" dominant-baseline="central" fill="${COLOR.letter}">${esc(ch)}</text>`
+        `<text x="${c * CELL + CELL / 2}" y="${r * CELL + CELL / 2 + LETTER_BASELINE}" class="letter" font-family="${esc(LETTER_FONT)}" font-size="${LETTER_SIZE}" font-weight="600" text-anchor="middle" fill="${COLOR.letter}">${esc(ch)}</text>`
       );
     }
     for (const g of inp.ghost) {
       out.push(
-        `<text x="${g.pos.c * CELL + CELL / 2}" y="${g.pos.r * CELL + CELL / 2 + 1}" font-family="${esc(LETTER_FONT)}" font-size="22" font-weight="600" text-anchor="middle" dominant-baseline="central" fill="#9aa3b2">${esc(g.ch)}</text>`
+        `<text x="${g.pos.c * CELL + CELL / 2}" y="${g.pos.r * CELL + CELL / 2 + LETTER_BASELINE}" font-family="${esc(LETTER_FONT)}" font-size="${LETTER_SIZE}" font-weight="600" text-anchor="middle" fill="#9aa3b2">${esc(g.ch)}</text>`
       );
     }
     const seenClue = /* @__PURE__ */ new Set();
@@ -1121,8 +1130,8 @@
       document.head.appendChild(s);
     }
     /** Eintrag für Zifferntaste 1–9 (oder null). */
-    itemForKey(n) {
-      return this.el.hidden ? null : this.items[n - 1] ?? null;
+    itemForKey(n2) {
+      return this.el.hidden ? null : this.items[n2 - 1] ?? null;
     }
     update(st) {
       if (!st) {
@@ -1167,6 +1176,319 @@
     return [...e.display].map((ch, i) => pattern[i] ? `<b>${ch}</b>` : ch).join("");
   }
 
+  // src/core/pdfwriter.ts
+  var MM = 72 / 25.4;
+  var A4 = { w: 210, h: 297 };
+  var CP1252 = {
+    "\u20AC": 128,
+    "\u201A": 130,
+    "\u0192": 131,
+    "\u201E": 132,
+    "\u2026": 133,
+    "\u2020": 134,
+    "\u2021": 135,
+    "\u02C6": 136,
+    "\u2030": 137,
+    "\u0160": 138,
+    "\u2039": 139,
+    "\u0152": 140,
+    "\u017D": 142,
+    "\u2018": 145,
+    "\u2019": 146,
+    "\u201C": 147,
+    "\u201D": 148,
+    "\u2022": 149,
+    "\u2013": 150,
+    "\u2014": 151,
+    "\u02DC": 152,
+    "\u2122": 153,
+    "\u0161": 154,
+    "\u203A": 155,
+    "\u0153": 156,
+    "\u017E": 158,
+    "\u0178": 159
+  };
+  function encodeText(s) {
+    let out = "";
+    for (const ch of s) {
+      let code = CP1252[ch] ?? ch.charCodeAt(0);
+      if (code > 255) code = 63;
+      if (ch === "(" || ch === ")" || ch === "\\") out += "\\" + ch;
+      else if (code < 32 || code > 126) out += "\\" + code.toString(8).padStart(3, "0");
+      else out += ch;
+    }
+    return out;
+  }
+  var n = (v) => (Math.round(v * 1e3) / 1e3).toString();
+  var PdfPage = class {
+    constructor() {
+      this.ops = [];
+      this.x = (mm) => n(mm * MM);
+      this.y = (mm) => n((A4.h - mm) * MM);
+    }
+    fillColor(gray) {
+      this.ops.push(`${n(gray)} g`);
+      return this;
+    }
+    strokeColor(gray) {
+      this.ops.push(`${n(gray)} G`);
+      return this;
+    }
+    lineWidth(mm) {
+      this.ops.push(`${n(mm * MM)} w`);
+      return this;
+    }
+    rect(x, y, w, h, mode) {
+      this.ops.push(`${this.x(x)} ${this.y(y + h)} ${n(w * MM)} ${n(h * MM)} re ${mode === "fill" ? "f" : mode === "stroke" ? "S" : "B"}`);
+      return this;
+    }
+    line(x1, y1, x2, y2) {
+      this.ops.push(`${this.x(x1)} ${this.y(y1)} m ${this.x(x2)} ${this.y(y2)} l S`);
+      return this;
+    }
+    polygon(pts) {
+      const [first, ...rest] = pts;
+      this.ops.push(`${this.x(first[0])} ${this.y(first[1])} m ${rest.map((p) => `${this.x(p[0])} ${this.y(p[1])} l`).join(" ")} h f`);
+      return this;
+    }
+    /** Text mit Grundlinie bei (x, y); scaleX < 1 ergibt eine schmale Schrift. */
+    text(x, y, s, font, sizeMm, scaleX = 1) {
+      const f = font === "bold" ? "F1" : "F2";
+      this.ops.push(`BT /${f} ${n(sizeMm * MM)} Tf ${n(scaleX * 100)} Tz ${this.x(x)} ${this.y(y)} Td (${encodeText(s)}) Tj ET`);
+      return this;
+    }
+  };
+  var PdfDocument = class {
+    constructor() {
+      this.pages = [];
+    }
+    addPage() {
+      const p = new PdfPage();
+      this.pages.push(p);
+      return p;
+    }
+    /** Fertige PDF-Datei als Bytes. */
+    toBytes(title = "Kreuzwortr\xE4tsel") {
+      const objs = [];
+      const add = (s) => objs.push(s) - 1 + 1;
+      const catalog = add("");
+      const pagesObj = add("");
+      const fBold = add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>");
+      const fReg = add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
+      const kids = [];
+      for (const pg of this.pages) {
+        const content = pg.ops.join("\n");
+        const c = add(`<< /Length ${latin1Length(content)} >>
+stream
+${content}
+endstream`);
+        kids.push(
+          add(
+            `<< /Type /Page /Parent ${pagesObj} 0 R /MediaBox [0 0 ${n(A4.w * MM)} ${n(A4.h * MM)}] /Resources << /Font << /F1 ${fBold} 0 R /F2 ${fReg} 0 R >> >> /Contents ${c} 0 R >>`
+          )
+        );
+      }
+      objs[catalog - 1] = `<< /Type /Catalog /Pages ${pagesObj} 0 R >>`;
+      objs[pagesObj - 1] = `<< /Type /Pages /Kids [${kids.map((k) => `${k} 0 R`).join(" ")}] /Count ${kids.length} >>`;
+      const info = add(`<< /Title (${encodeText(title)}) /Producer (Kreuzwortraetsel Creator) >>`);
+      let out = "%PDF-1.4\n%\xE2\xE3\xCF\xD3\n";
+      const offsets = [];
+      objs.forEach((o, i) => {
+        offsets.push(latin1Length(out));
+        out += `${i + 1} 0 obj
+${o}
+endobj
+`;
+      });
+      const xref = latin1Length(out);
+      out += `xref
+0 ${objs.length + 1}
+0000000000 65535 f 
+`;
+      for (const off of offsets) out += `${off.toString().padStart(10, "0")} 00000 n 
+`;
+      out += `trailer
+<< /Size ${objs.length + 1} /Root ${catalog} 0 R /Info ${info} 0 R >>
+startxref
+${xref}
+%%EOF
+`;
+      const bytes = new Uint8Array(out.length);
+      for (let i = 0; i < out.length; i++) bytes[i] = out.charCodeAt(i) & 255;
+      return bytes;
+    }
+  };
+  function latin1Length(s) {
+    return s.length;
+  }
+
+  // src/ui/pdf.ts
+  var PDF = {
+    margin: 15,
+    // Seitenrand
+    maxCell: 12,
+    // größte automatische Feldgröße
+    minCell: 5,
+    // kleinste sinnvolle Feldgröße
+    titleSize: 5.5,
+    // Schriftgröße Titel (mm)
+    titleGap: 9,
+    // Abstand Titel → Rätsel
+    gridLine: 0.25,
+    // Linienstärke Felder
+    frameLine: 0.6,
+    // Linienstärke Außenrahmen (Rechteck-Rätsel)
+    clueScale: 0.82,
+    // Helvetica schmal gezogen ≈ Arial Narrow
+    letterSize: 20
+    // Buchstaben im Lösungsblatt (Zeichen-Einheiten, Feld = 40)
+  };
+  function printArea(p) {
+    const b = wordBounds(p);
+    if (p.mode === "rect" || !b) return { minR: 0, minC: 0, rows: p.frame.rows, cols: p.frame.cols };
+    return { minR: b.minR, minC: b.minC, rows: b.maxR - b.minR + 1, cols: b.maxC - b.minC + 1 };
+  }
+  function autoCellMm(p, withTitle) {
+    const a = printArea(p);
+    const w = A4.w - 2 * PDF.margin;
+    const h = A4.h - 2 * PDF.margin - (withTitle ? PDF.titleGap + PDF.titleSize : 0);
+    const c = Math.min(PDF.maxCell, w / a.cols, h / a.rows);
+    return Math.floor(c * 2) / 2;
+  }
+  var ctx2 = document.createElement("canvas").getContext("2d");
+  function measureBold(text, size) {
+    ctx2.font = `bold ${size}px Arial, Helvetica, 'Liberation Sans', sans-serif`;
+    return ctx2.measureText(text).width;
+  }
+  var measureClue = (t, size) => measureBold(t, size) * PDF.clueScale;
+  function buildPdf(p, o) {
+    const doc = new PdfDocument();
+    const cell = o.cellMm || autoCellMm(p, !!o.title.trim());
+    if (o.puzzlePage) drawPage(doc.addPage(), p, o, cell, false);
+    if (o.solutionPage) drawPage(doc.addPage(), p, o, cell, true);
+    return doc.toBytes(o.title.trim() || "Kreuzwortr\xE4tsel");
+  }
+  function drawPage(pg, p, o, cell, solution) {
+    const a = printArea(p);
+    const k = cell / CELL;
+    const title = o.title.trim();
+    let top = PDF.margin;
+    const ox = (A4.w - a.cols * cell) / 2;
+    if (title || solution) {
+      const t = solution ? title ? `${title} \u2013 L\xF6sung` : "L\xF6sung" : title;
+      const size = PDF.titleSize;
+      pg.fillColor(0).text(ox, top + size * 0.75, t, "bold", size);
+      top += PDF.titleGap + size * 0.4;
+    }
+    const oy = top;
+    const X = (wx) => ox + (wx - a.minC * CELL) * k;
+    const Y = (wy) => oy + (wy - a.minR * CELL) * k;
+    const idx = buildIndex(p);
+    pg.lineWidth(PDF.gridLine).strokeColor(0);
+    for (const [key2, info] of idx) {
+      if (!info.letterWords.length) continue;
+      const [r, c] = key2.split(",").map(Number);
+      pg.fillColor(1).rect(X(c * CELL), Y(r * CELL), cell, cell, "both");
+      const ch = p.letters[key2];
+      if (solution && ch) {
+        const size = PDF.letterSize;
+        const w = measureBold(ch, size);
+        pg.fillColor(0).text(X(c * CELL + CELL / 2 - w / 2), Y(r * CELL + CELL / 2 + size * 0.36), ch, "bold", size * k);
+      }
+    }
+    const done = /* @__PURE__ */ new Set();
+    for (const w of p.words) {
+      const ck = `${w.clue.r},${w.clue.c}`;
+      if (done.has(ck)) continue;
+      done.add(ck);
+      const ws = wordsAtClue(p, w.clue);
+      const split = ws.length > 1;
+      const x0 = w.clue.c * CELL;
+      const y0 = w.clue.r * CELL;
+      pg.fillColor(0).rect(X(x0), Y(y0), cell, cell, "both");
+      if (split) {
+        pg.strokeColor(1).lineWidth(0.15).line(X(x0 + 3), Y(y0 + CELL / 2), X(x0 + CELL - 3), Y(y0 + CELL / 2));
+        pg.strokeColor(0).lineWidth(PDF.gridLine);
+      }
+      ws.forEach((cw, i) => {
+        const box = clueTextBox(split, i === 0 ? 0 : 1);
+        const fit = fitClueWith(cw.text, split, measureClue);
+        const lh = fit.size * 1.08;
+        let lines = fit.lines.map(plainText);
+        if (fit.overflow) {
+          const max = Math.max(1, Math.floor(box.h / lh));
+          if (lines.length > max) lines = [...lines.slice(0, max - 1), lines[max - 1].replace(/-?$/, "") + "\u2026"];
+        }
+        const total = Math.min(lines.length * lh, box.h);
+        const first = y0 + box.y + (box.h - total) / 2 + fit.size * 0.8;
+        const cx = x0 + box.x + box.w / 2;
+        pg.fillColor(1);
+        lines.forEach((l, j) => {
+          const lw = measureClue(l, fit.size);
+          pg.text(X(cx - lw / 2), Y(first + j * lh), l, "bold", fit.size * k, PDF.clueScale);
+        });
+      });
+    }
+    pg.fillColor(0);
+    for (const w of p.words) {
+      const ws = wordsAtClue(p, w.clue);
+      drawArrow(pg, w, ws.length > 1 ? ws.findIndex((x) => x.id === w.id) : -1, X, Y);
+    }
+    if (p.mode === "rect") {
+      pg.lineWidth(PDF.frameLine).strokeColor(0).rect(ox, oy, a.cols * cell, a.rows * cell, "stroke");
+    }
+  }
+  function drawArrow(pg, w, half, X, Y) {
+    const s = startPos(w);
+    const x = s.c * CELL;
+    const y = s.r * CELL;
+    const T = 4.2;
+    const L = 6.5;
+    const tri = (pts) => pg.polygon(pts.map(([px, py]) => [X(px), Y(py)]));
+    const bar = (bx, by, bw, bh) => pg.rect(X(bx), Y(by), X(bx + bw) - X(bx), Y(by + bh) - Y(by), "fill");
+    if (isStraight(w)) {
+      if (w.dir === "across") {
+        const yc = half === 0 ? y + CELL / 4 : half === 1 ? y + 3 * CELL / 4 : y + CELL / 2;
+        tri([[x, yc - T], [x + L, yc], [x, yc + T]]);
+      } else {
+        const xc = x + CELL / 2;
+        tri([[xc - T, y], [xc + T, y], [xc, y + L]]);
+      }
+      return;
+    }
+    const a = 2.5;
+    const lw = 1.4;
+    const m = CELL / 2;
+    switch (w.start) {
+      case "below":
+        bar(x + a, y, lw, m);
+        tri([[x + a, y + m - T], [x + a + L, y + m], [x + a, y + m + T]]);
+        break;
+      case "above":
+        bar(x + a, y + m, lw, m);
+        tri([[x + a, y + m - T], [x + a + L, y + m], [x + a, y + m + T]]);
+        break;
+      case "right":
+        bar(x, y + a, m, lw);
+        tri([[x + m - T, y + a], [x + m + T, y + a], [x + m, y + a + L]]);
+        break;
+      case "left":
+        bar(x + m, y + a, m, lw);
+        tri([[x + m - T, y + a], [x + m + T, y + a], [x + m, y + a + L]]);
+        break;
+    }
+  }
+  function downloadPdf(bytes, name) {
+    const blob = new Blob([bytes], { type: "application/pdf" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `${name}.pdf`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2e3);
+  }
+
   // src/ui/storage.ts
   var PUZZLE_KEY = "kwr.puzzle.v1";
   var SETTINGS_KEY = "kwr.settings.v1";
@@ -1204,7 +1526,9 @@
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
     a.download = `${name}.json`;
+    document.body.appendChild(a);
     a.click();
+    a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 1e3);
   }
   async function readPuzzleFile(file) {
@@ -1421,14 +1745,14 @@
       ];
       const idx = buildIndex(this.p);
       const covered = (o) => {
-        let n = 0;
+        let n2 = 0;
         const c0 = Math.floor((o.x - this.view.tx) / size);
         const c1 = Math.floor((o.x + bw - this.view.tx) / size);
         const r0 = Math.floor((o.y - this.view.ty) / size);
         const r1 = Math.floor((o.y + bh - this.view.ty) / size);
-        for (let rr = r0; rr <= r1; rr++) for (let cc = c0; cc <= c1; cc++) if (idx.has(`${rr},${cc}`)) n++;
-        if (o.x < 0 || o.y < 0 || o.x + bw > r.width || o.y + bh > r.height) n += 1e3;
-        return n;
+        for (let rr = r0; rr <= r1; rr++) for (let cc = c0; cc <= c1; cc++) if (idx.has(`${rr},${cc}`)) n2++;
+        if (o.x < 0 || o.y < 0 || o.x + bw > r.width || o.y + bh > r.height) n2 += 1e3;
+        return n2;
       };
       void last;
       const best = options.reduce((a, b) => covered(b) < covered(a) ? b : a);
@@ -1513,9 +1837,9 @@
       q("undo").disabled = !this.history.canUndo;
       q("redo").disabled = !this.history.canRedo;
       q("delete").disabled = this.selIds.size === 0;
-      const n = this.p.words.length;
+      const n2 = this.p.words.length;
       const open = this.settings.validate ? this.p.words.filter((w) => wordIssues(this.p, w).length).length : 0;
-      this.el.stats.textContent = `${n} ${n === 1 ? "Wort" : "W\xF6rter"}${this.settings.validate && open ? ` \xB7 ${open} mit Hinweisen` : ""} \xB7 Rahmen ${this.p.frame.cols} \xD7 ${this.p.frame.rows}`;
+      this.el.stats.textContent = `${n2} ${n2 === 1 ? "Wort" : "W\xF6rter"}${this.settings.validate && open ? ` \xB7 ${open} mit Hinweisen` : ""} \xB7 Rahmen ${this.p.frame.cols} \xD7 ${this.p.frame.rows}`;
     }
     changed() {
       clearTimeout(this.saveTimer);
@@ -2084,12 +2408,12 @@
     deleteSelection(msg = "Gel\xF6scht") {
       if (!this.selIds.size) return;
       this.history.record(this.p);
-      const n = this.selIds.size;
+      const n2 = this.selIds.size;
       this.p = without(this.p, this.selIds);
       this.selIds = /* @__PURE__ */ new Set();
       this.setSingle(null);
       this.cursor = null;
-      this.flash(`${msg}: ${n} ${n === 1 ? "Wort" : "W\xF6rter"} (Strg + Z macht es r\xFCckg\xE4ngig)`);
+      this.flash(`${msg}: ${n2} ${n2 === 1 ? "Wort" : "W\xF6rter"} (Strg + Z macht es r\xFCckg\xE4ngig)`);
       this.changed();
     }
     copySelection() {
@@ -2268,17 +2592,17 @@
      */
     autoClue() {
       if (this.p.mode !== "rect" || !this.settings.autoClue) return 0;
-      let n = 0;
+      let n2 = 0;
       for (let guard = 0; guard < 50; guard++) {
         const run = openRuns(this.p).find((r) => isClosed(this.p, r) && clueOptions(this.p, r).length === 1);
         if (!run) break;
         const o = clueOptions(this.p, run)[0];
         this.p.words.push({ id: uid(), clue: o.clue, start: o.start, dir: o.dir, length: o.length, text: "" });
         growFrame(this.p);
-        n++;
+        n2++;
       }
-      if (n) this.flash(`${n} ${n === 1 ? "Fragek\xE4stchen" : "Fragek\xE4stchen"} automatisch gesetzt \u2013 Frage fehlt noch`);
-      return n;
+      if (n2) this.flash(`${n2} ${n2 === 1 ? "Fragek\xE4stchen" : "Fragek\xE4stchen"} automatisch gesetzt \u2013 Frage fehlt noch`);
+      return n2;
     }
     /** Feld überspringen (Leertaste/Tab) bzw. zurück (Shift+Tab). */
     skip(step) {
@@ -2362,20 +2686,20 @@
     }
     moveCursor(dr, dc) {
       if (!this.cursor) return;
-      const n = { r: this.cursor.r + dr, c: this.cursor.c + dc };
-      const ws = buildIndex(this.p).get(posKey(n))?.letterWords ?? [];
+      const n2 = { r: this.cursor.r + dr, c: this.cursor.c + dc };
+      const ws = buildIndex(this.p).get(posKey(n2))?.letterWords ?? [];
       if (!ws.length) return;
       const axis = dc !== 0 ? "across" : "down";
       const cur = findWord(this.p, this.selWordId);
       if (this.entry?.isNew && cur && ws.some((x) => x.id === cur.id)) {
-        this.cursor = n;
+        this.cursor = n2;
         this.render();
         return;
       }
       const w = ws.find((x) => x.dir === axis) ?? ws.find((x) => cur && x.id === cur.id) ?? ws[0];
       if (this.entry) this.finishEntry();
       this.setSingle(w.id);
-      this.cursor = n;
+      this.cursor = n2;
       this.render();
       this.panel.reveal(w.id);
     }
@@ -2565,6 +2889,9 @@
         case "frame":
           this.openSizeDialog("frame");
           break;
+        case "pdf":
+          this.openPdfDialog();
+          break;
         case "save":
           downloadPuzzle(this.p);
           this.flash("R\xE4tsel als Datei gespeichert");
@@ -2660,6 +2987,49 @@
       };
       d.showModal();
       cols.select();
+    }
+    openPdfDialog() {
+      if (this.entry || this.clueOpen) this.finishEntry();
+      const d = document.querySelector("#pdf-dialog");
+      const title = d.querySelector("#pdf-title");
+      const cell = d.querySelector("#pdf-cell");
+      const puz = d.querySelector("#pdf-puzzle");
+      const sol = d.querySelector("#pdf-solution");
+      const info = d.querySelector("#pdf-info");
+      const ok = d.querySelector("#pdf-ok");
+      const a = printArea(this.p);
+      title.value = this.p.title ?? "";
+      cell.value = String(autoCellMm(this.p, !!title.value.trim()));
+      const update = () => {
+        const fit = autoCellMm(this.p, !!title.value.trim());
+        cell.max = String(Math.max(5, Math.floor(Math.min(15, (210 - 30) / a.cols) * 2) / 2));
+        const mm = +cell.value || fit;
+        const open = this.p.words.filter((w) => wordIssues(this.p, w).length).length;
+        const parts = [
+          `${a.cols} \xD7 ${a.rows} Felder \u2192 ${Math.round(a.cols * mm)} \xD7 ${Math.round(a.rows * mm)} mm auf A4`,
+          mm > fit + 0.01 ? '<span class="warn">Zu gro\xDF f\xFCr eine A4-Seite \u2013 h\xF6chstens ' + fit + " mm</span>" : "",
+          mm < 6 ? '<span class="warn">Sehr klein \u2013 Fragen werden schwer lesbar</span>' : "",
+          open ? `<span class="warn">${open} ${open === 1 ? "Wort hat" : "W\xF6rter haben"} noch Hinweise (Pr\xFCfung)</span>` : ""
+        ].filter(Boolean);
+        info.innerHTML = parts.join("<br>");
+        ok.disabled = !puz.checked && !sol.checked || mm > fit + 0.01 || mm < 4;
+      };
+      [title, cell, puz, sol].forEach((el) => el.oninput = update);
+      update();
+      d.returnValue = "";
+      d.onclose = () => {
+        if (d.returnValue !== "ok") return;
+        const t = title.value.trim();
+        if (t !== (this.p.title ?? "")) {
+          this.p.title = t || void 0;
+          this.changed();
+        }
+        const bytes = buildPdf(this.p, { title: t, puzzlePage: puz.checked, solutionPage: sol.checked, cellMm: +cell.value || 0 });
+        const name = (t || "kreuzwortraetsel").replace(/[^\p{L}\p{N} _-]+/gu, "").trim() || "kreuzwortraetsel";
+        downloadPdf(bytes, name);
+        this.flash("PDF erstellt");
+      };
+      d.showModal();
     }
     async importFile() {
       const f = this.el.fileInput.files?.[0];

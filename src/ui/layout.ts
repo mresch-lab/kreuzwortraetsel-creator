@@ -1,4 +1,4 @@
-import { fitText, type FitResult } from '../core/textfit';
+import { fitText, type FitOptions, type FitResult, type Measure } from '../core/textfit';
 import { isComplete, wordsAtClue, type Puzzle, type Word } from '../core/model';
 
 /** Kantenlänge eines Feldes in Zeichen-Einheiten (SVG). */
@@ -41,18 +41,27 @@ function measure(text: string, size: number): number {
 
 const fitCache = new Map<string, FitResult>();
 
+/** Größen für Fragetexte (in Zeichen-Einheiten, Feld = 40). */
+export function clueFitOptions(split: boolean): FitOptions {
+  return {
+    maxSize: split ? 7.5 : 9, // geteilte Kästchen etwas kleiner
+    minSize: split ? 6 : 6.5, // kleiner wäre im Druck kaum lesbar
+    step: 0.25,
+    lineHeight: 1.08,
+  };
+}
+
+/** Fragetext setzen – mit beliebiger Messfunktion (Bildschirm oder PDF). */
+export function fitClueWith(text: string, split: boolean, m: Measure): FitResult {
+  const b = clueTextBox(split, 0);
+  return fitText(text, b.w, b.h, m, clueFitOptions(split));
+}
+
 export function fitClue(text: string, split: boolean): FitResult {
   const k = `${split ? 1 : 0}|${text}`;
   let r = fitCache.get(k);
   if (!r) {
-    const b = clueTextBox(split, 0);
-    // Für geteilte Kästchen etwas kleinere Maximalgröße
-    r = fitText(text, b.w, b.h, measure, {
-      maxSize: split ? 7.5 : 9,
-      minSize: split ? 6 : 6.5, // kleiner wäre im Druck kaum lesbar
-      step: 0.25,
-      lineHeight: 1.08,
-    });
+    r = fitClueWith(text, split, measure);
     if (fitCache.size > 5000) fitCache.clear();
     fitCache.set(k, r);
   }

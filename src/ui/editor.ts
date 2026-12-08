@@ -42,6 +42,7 @@ import { CELL, fitClue, isSplit, wordIssues } from './layout';
 import { LOCK_POS, frameHandles, gridPatternDefs, handlePos, renderWorld, type FrameBox, type FrameEdge, type Preview, type Proposal } from './render';
 import { Panel, type PanelHost } from './panel';
 import { SuggestBar, type SuggestState } from './suggest';
+import { autoCellMm, buildPdf, downloadPdf, printArea } from './pdf';
 import type { Entry as DictEntry } from '../core/dictionary';
 import { downloadPuzzle, loadPuzzle, loadSettings, readPuzzleFile, savePuzzle, saveSettings, type Settings } from './storage';
 
@@ -1501,6 +1502,9 @@ export class Editor implements PanelHost {
       case 'frame':
         this.openSizeDialog('frame');
         break;
+      case 'pdf':
+        this.openPdfDialog();
+        break;
       case 'save':
         downloadPuzzle(this.p);
         this.flash('Rätsel als Datei gespeichert');
@@ -1611,6 +1615,50 @@ export class Editor implements PanelHost {
     };
     d.showModal();
     cols.select();
+  }
+
+  private openPdfDialog(): void {
+    if (this.entry || this.clueOpen) this.finishEntry();
+    const d = document.querySelector<HTMLDialogElement>('#pdf-dialog')!;
+    const title = d.querySelector<HTMLInputElement>('#pdf-title')!;
+    const cell = d.querySelector<HTMLInputElement>('#pdf-cell')!;
+    const puz = d.querySelector<HTMLInputElement>('#pdf-puzzle')!;
+    const sol = d.querySelector<HTMLInputElement>('#pdf-solution')!;
+    const info = d.querySelector<HTMLElement>('#pdf-info')!;
+    const ok = d.querySelector<HTMLButtonElement>('#pdf-ok')!;
+    const a = printArea(this.p);
+    title.value = this.p.title ?? '';
+    cell.value = String(autoCellMm(this.p, !!title.value.trim()));
+    const update = () => {
+      const fit = autoCellMm(this.p, !!title.value.trim());
+      cell.max = String(Math.max(5, Math.floor(Math.min(15, (210 - 30) / a.cols) * 2) / 2));
+      const mm = +cell.value || fit;
+      const open = this.p.words.filter((w) => wordIssues(this.p, w).length).length;
+      const parts = [
+        `${a.cols} × ${a.rows} Felder → ${Math.round(a.cols * mm)} × ${Math.round(a.rows * mm)} mm auf A4`,
+        mm > fit + 0.01 ? '<span class="warn">Zu groß für eine A4-Seite – höchstens ' + fit + ' mm</span>' : '',
+        mm < 6 ? '<span class="warn">Sehr klein – Fragen werden schwer lesbar</span>' : '',
+        open ? `<span class="warn">${open} ${open === 1 ? 'Wort hat' : 'Wörter haben'} noch Hinweise (Prüfung)</span>` : '',
+      ].filter(Boolean);
+      info.innerHTML = parts.join('<br>');
+      ok.disabled = (!puz.checked && !sol.checked) || mm > fit + 0.01 || mm < 4;
+    };
+    [title, cell, puz, sol].forEach((el) => (el.oninput = update));
+    update();
+    d.returnValue = '';
+    d.onclose = () => {
+      if (d.returnValue !== 'ok') return;
+      const t = title.value.trim();
+      if (t !== (this.p.title ?? '')) {
+        this.p.title = t || undefined;
+        this.changed();
+      }
+      const bytes = buildPdf(this.p, { title: t, puzzlePage: puz.checked, solutionPage: sol.checked, cellMm: +cell.value || 0 });
+      const name = (t || 'kreuzwortraetsel').replace(/[^\p{L}\p{N} _-]+/gu, '').trim() || 'kreuzwortraetsel';
+      downloadPdf(bytes, name);
+      this.flash('PDF erstellt');
+    };
+    d.showModal();
   }
 
   private async importFile(): Promise<void> {

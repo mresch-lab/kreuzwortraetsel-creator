@@ -1,0 +1,201 @@
+/**
+ * PDF-Export (A4, fixe Millimeter-Maße): Rätselseite und/oder Lösungsseite in einer Datei.
+ */
+import { buildIndex, isStraight, startPos, wordBounds, wordsAtClue, type Puzzle, type Word } from '../core/model';
+import { plainText } from '../core/textfit';
+import { A4, PdfDocument, type PdfPage } from '../core/pdfwriter';
+import { CELL, clueTextBox, fitClueWith } from './layout';
+
+// ---- Stellschrauben (Millimeter) ----
+export const PDF = {
+  margin: 15, // Seitenrand
+  maxCell: 12, // größte automatische Feldgröße
+  minCell: 5, // kleinste sinnvolle Feldgröße
+  titleSize: 5.5, // Schriftgröße Titel (mm)
+  titleGap: 9, // Abstand Titel → Rätsel
+  gridLine: 0.25, // Linienstärke Felder
+  frameLine: 0.6, // Linienstärke Außenrahmen (Rechteck-Rätsel)
+  clueScale: 0.82, // Helvetica schmal gezogen ≈ Arial Narrow
+  letterSize: 20, // Buchstaben im Lösungsblatt (Zeichen-Einheiten, Feld = 40)
+};
+
+export interface PdfOptions {
+  title: string;
+  puzzlePage: boolean;
+  solutionPage: boolean;
+  /** Feldgröße in mm; 0 = automatisch */
+  cellMm: number;
+}
+
+interface Area {
+  minR: number;
+  minC: number;
+  rows: number;
+  cols: number;
+}
+
+/** Bereich, der gedruckt wird: Rahmen (Rechteck) bzw. alle Wörter (frei). */
+export function printArea(p: Puzzle): Area {
+  const b = wordBounds(p);
+  if (p.mode === 'rect' || !b) return { minR: 0, minC: 0, rows: p.frame.rows, cols: p.frame.cols };
+  return { minR: b.minR, minC: b.minC, rows: b.maxR - b.minR + 1, cols: b.maxC - b.minC + 1 };
+}
+
+export function autoCellMm(p: Puzzle, withTitle: boolean): number {
+  const a = printArea(p);
+  const w = A4.w - 2 * PDF.margin;
+  const h = A4.h - 2 * PDF.margin - (withTitle ? PDF.titleGap + PDF.titleSize : 0);
+  const c = Math.min(PDF.maxCell, w / a.cols, h / a.rows);
+  return Math.floor(c * 2) / 2;
+}
+
+// Messung mit Arial/Helvetica (gleiche Laufweiten) – passend zu den PDF-Standardschriften
+const ctx = document.createElement('canvas').getContext('2d')!;
+function measureBold(text: string, size: number): number {
+  ctx.font = `bold ${size}px Arial, Helvetica, 'Liberation Sans', sans-serif`;
+  return ctx.measureText(text).width;
+}
+const measureClue = (t: string, size: number) => measureBold(t, size) * PDF.clueScale;
+
+export function buildPdf(p: Puzzle, o: PdfOptions): Uint8Array {
+  const doc = new PdfDocument();
+  const cell = o.cellMm || autoCellMm(p, !!o.title.trim());
+  if (o.puzzlePage) drawPage(doc.addPage(), p, o, cell, false);
+  if (o.solutionPage) drawPage(doc.addPage(), p, o, cell, true);
+  return doc.toBytes(o.title.trim() || 'Kreuzworträtsel');
+}
+
+function drawPage(pg: PdfPage, p: Puzzle, o: PdfOptions, cell: number, solution: boolean): void {
+  const a = printArea(p);
+  const k = cell / CELL; // mm pro Zeichen-Einheit
+  const title = o.title.trim();
+  let top = PDF.margin;
+  const ox = (A4.w - a.cols * cell) / 2;
+  if (title || solution) {
+    // Titel bündig mit dem linken Rand des Rätsels
+    const t = solution ? (title ? `${title} – Lösung` : 'Lösung') : title;
+    const size = PDF.titleSize;
+    pg.fillColor(0).text(ox, top + size * 0.75, t, 'bold', size);
+    top += PDF.titleGap + size * 0.4;
+  }
+  const oy = top;
+  // Weltkoordinaten (Zeichen-Einheiten) → mm auf der Seite
+  const X = (wx: number) => ox + (wx - a.minC * CELL) * k;
+  const Y = (wy: number) => oy + (wy - a.minR * CELL) * k;
+
+  const idx = buildIndex(p);
+  pg.lineWidth(PDF.gridLine).strokeColor(0);
+
+  // Buchstabenfelder
+  for (const [key, info] of idx) {
+    if (!info.letterWords.length) continue;
+    const [r, c] = key.split(',').map(Number);
+    pg.fillColor(1).rect(X(c * CELL), Y(r * CELL), cell, cell, 'both');
+    const ch = p.letters[key];
+    if (solution && ch) {
+      const size = PDF.letterSize;
+      const w = measureBold(ch, size);
+      pg.fillColor(0).text(X(c * CELL + CELL / 2 - w / 2), Y(r * CELL + CELL / 2 + size * 0.36), ch, 'bold', size * k);
+    }
+  }
+
+  // Fragekästchen
+  const done = new Set<string>();
+  for (const w of p.words) {
+    const ck = `${w.clue.r},${w.clue.c}`;
+    if (done.has(ck)) continue;
+    done.add(ck);
+    const ws = wordsAtClue(p, w.clue);
+    const split = ws.length > 1;
+    const x0 = w.clue.c * CELL;
+    const y0 = w.clue.r * CELL;
+    pg.fillColor(0).rect(X(x0), Y(y0), cell, cell, 'both');
+    if (split) {
+      pg.strokeColor(1).lineWidth(0.15).line(X(x0 + 3), Y(y0 + CELL / 2), X(x0 + CELL - 3), Y(y0 + CELL / 2));
+      pg.strokeColor(0).lineWidth(PDF.gridLine);
+    }
+    ws.forEach((cw, i) => {
+      const box = clueTextBox(split, (i === 0 ? 0 : 1) as 0 | 1);
+      const fit = fitClueWith(cw.text, split, measureClue);
+      const lh = fit.size * 1.08;
+      let lines = fit.lines.map(plainText);
+      if (fit.overflow) {
+        const max = Math.max(1, Math.floor(box.h / lh));
+        if (lines.length > max) lines = [...lines.slice(0, max - 1), lines[max - 1].replace(/-?$/, '') + '…'];
+      }
+      const total = Math.min(lines.length * lh, box.h);
+      const first = y0 + box.y + (box.h - total) / 2 + fit.size * 0.8;
+      const cx = x0 + box.x + box.w / 2;
+      pg.fillColor(1);
+      lines.forEach((l, j) => {
+        const lw = measureClue(l, fit.size);
+        pg.text(X(cx - lw / 2), Y(first + j * lh), l, 'bold', fit.size * k, PDF.clueScale);
+      });
+    });
+  }
+
+  // Pfeile
+  pg.fillColor(0);
+  for (const w of p.words) {
+    const ws = wordsAtClue(p, w.clue);
+    drawArrow(pg, w, ws.length > 1 ? ws.findIndex((x) => x.id === w.id) : -1, X, Y);
+  }
+
+  // Außenrahmen beim Rechteck-Rätsel
+  if (p.mode === 'rect') {
+    pg.lineWidth(PDF.frameLine).strokeColor(0).rect(ox, oy, a.cols * cell, a.rows * cell, 'stroke');
+  }
+}
+
+/** Gleiche Geometrie wie am Bildschirm (render.ts), nur in mm. */
+function drawArrow(pg: PdfPage, w: Word, half: number, X: (v: number) => number, Y: (v: number) => number): void {
+  const s = startPos(w);
+  const x = s.c * CELL;
+  const y = s.r * CELL;
+  const T = 4.2;
+  const L = 6.5;
+  const tri = (pts: number[][]) => pg.polygon(pts.map(([px, py]) => [X(px), Y(py)]));
+  const bar = (bx: number, by: number, bw: number, bh: number) => pg.rect(X(bx), Y(by), X(bx + bw) - X(bx), Y(by + bh) - Y(by), 'fill');
+  if (isStraight(w)) {
+    if (w.dir === 'across') {
+      const yc = half === 0 ? y + CELL / 4 : half === 1 ? y + (3 * CELL) / 4 : y + CELL / 2;
+      tri([[x, yc - T], [x + L, yc], [x, yc + T]]);
+    } else {
+      const xc = x + CELL / 2;
+      tri([[xc - T, y], [xc + T, y], [xc, y + L]]);
+    }
+    return;
+  }
+  const a = 2.5;
+  const lw = 1.4;
+  const m = CELL / 2;
+  switch (w.start) {
+    case 'below':
+      bar(x + a, y, lw, m);
+      tri([[x + a, y + m - T], [x + a + L, y + m], [x + a, y + m + T]]);
+      break;
+    case 'above':
+      bar(x + a, y + m, lw, m);
+      tri([[x + a, y + m - T], [x + a + L, y + m], [x + a, y + m + T]]);
+      break;
+    case 'right':
+      bar(x, y + a, m, lw);
+      tri([[x + m - T, y + a], [x + m + T, y + a], [x + m, y + a + L]]);
+      break;
+    case 'left':
+      bar(x + m, y + a, m, lw);
+      tri([[x + m - T, y + a], [x + m + T, y + a], [x + m, y + a + L]]);
+      break;
+  }
+}
+
+export function downloadPdf(bytes: Uint8Array, name: string): void {
+  const blob = new Blob([bytes as BlobPart], { type: 'application/pdf' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `${name}.pdf`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}

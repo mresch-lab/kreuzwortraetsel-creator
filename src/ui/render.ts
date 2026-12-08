@@ -38,6 +38,11 @@ const COLOR = {
   warnSoft: 'rgba(224,161,0,0.18)',
 };
 
+/** Buchstaben im Feld: Größe und Grundlinie. Großbuchstaben sind ca. 0,72 × Schriftgröße hoch,
+ *  daher Grundlinie um die halbe Versalhöhe unter die Feldmitte – unabhängig von der Schriftart. */
+const LETTER_SIZE = 22;
+const LETTER_BASELINE = LETTER_SIZE * 0.36;
+
 /** Leerer Rand (in Feldern) um Rahmen und Inhalt, auf dem man weiterzeichnen kann. */
 export const PAD = 6;
 
@@ -146,13 +151,13 @@ export function renderWorld(inp: RenderInput): string {
     if (!ch) continue;
     const [r, c] = k.split(',').map(Number);
     out.push(
-      `<text x="${c * CELL + CELL / 2}" y="${r * CELL + CELL / 2 + 1}" class="letter" font-family="${esc(LETTER_FONT)}" font-size="22" font-weight="600" text-anchor="middle" dominant-baseline="central" fill="${COLOR.letter}">${esc(ch)}</text>`,
+      `<text x="${c * CELL + CELL / 2}" y="${r * CELL + CELL / 2 + LETTER_BASELINE}" class="letter" font-family="${esc(LETTER_FONT)}" font-size="${LETTER_SIZE}" font-weight="600" text-anchor="middle" fill="${COLOR.letter}">${esc(ch)}</text>`,
     );
   }
 
   for (const g of inp.ghost) {
     out.push(
-      `<text x="${g.pos.c * CELL + CELL / 2}" y="${g.pos.r * CELL + CELL / 2 + 1}" font-family="${esc(LETTER_FONT)}" font-size="22" font-weight="600" text-anchor="middle" dominant-baseline="central" fill="#9aa3b2">${esc(g.ch)}</text>`,
+      `<text x="${g.pos.c * CELL + CELL / 2}" y="${g.pos.r * CELL + CELL / 2 + LETTER_BASELINE}" font-family="${esc(LETTER_FONT)}" font-size="${LETTER_SIZE}" font-weight="600" text-anchor="middle" fill="#9aa3b2">${esc(g.ch)}</text>`,
     );
   }
 

@@ -30,6 +30,7 @@ Das fertig gebaute Programm liegt in `dist/app.js` und ist im Repo enthalten.
 | Offene Reihe schließen | Klick aufs blaue „+“, oder „+“ ziehen, um das Wort zu verlängern |
 | Verschieben / Zoomen | Mausrad bzw. Leertaste + Ziehen / Strg + Mausrad |
 | Wortvorschläge | Erscheinen beim Eintippen; Klick oder Taste 1–9 übernimmt |
+| PDF | Knopf „PDF“: Rätsel und Lösung als A4-PDF |
 | Rückgängig | Strg + Z / Strg + Y |
 
 Trennstellen in Fragen: `|` (z. B. `Zigaret|ten|an|zünder`), fester Umbruch mit Shift + Enter.

@@ -54,7 +54,9 @@ export function downloadPuzzle(p: Puzzle, name = 'kreuzwortraetsel'): void {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = `${name}.json`;
+  document.body.appendChild(a);
   a.click();
+  a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 

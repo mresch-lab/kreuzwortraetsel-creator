@@ -37,6 +37,8 @@ export type Mode = 'free' | 'rect';
 export interface Puzzle {
   version: 1;
   mode: Mode;
+  /** Titel fürs PDF (optional) */
+  title?: string;
   frame: Frame;
   words: Word[];
   /** Buchstaben pro Feld, Schlüssel "r,c". Leere Felder haben keinen Eintrag. */
