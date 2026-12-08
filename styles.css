@@ -258,22 +258,19 @@ menu { display: flex; justify-content: flex-end; gap: 8px; padding: 0; margin: 1
 .sol-enable input:checked + .switch::after { transform: translateX(12px); }
 .sol-body[hidden] { display: none; }
 .sol-word { display: flex; flex-wrap: wrap; gap: 3px; margin: 2px 0 8px; }
-.sol-word span { position: relative; width: 26px; height: 30px; border: 1px solid var(--ink); display: grid; place-items: center; font-weight: 700; font-size: 14px; background: #fff; }
-.sol-word span i { position: absolute; left: 2px; top: 0; font-size: 8.5px; font-style: normal; font-weight: 700; }
-.sol-word span.hint { color: #b4bac4; }
+.sol-word button { position: relative; width: 28px; height: 32px; border: 1px solid var(--ink); display: grid; place-items: center; font: inherit; font-weight: 700; font-size: 14px; background: #fff; cursor: pointer; padding: 0; color: var(--ink); }
+.sol-word button i { position: absolute; left: 2px; top: 0; font-size: 8.5px; font-style: normal; font-weight: 700; }
+/* Zustände: offen = gestrichelt, Problem = bernstein (nie rot), gerade aktiv = blau */
+.sol-word button.open { border-style: dashed; color: #8a909c; }
+.sol-word button.warn { border-color: var(--warn, #e0a100); background: #fff6dc; }
+.sol-word button.warn::after { content: '!'; position: absolute; right: 2px; top: 0; font-size: 9px; color: #b07e00; }
+.sol-word button.active { outline: 2.5px solid var(--accent); outline-offset: 1px; }
 .sol-next { font-size: 12.5px; color: var(--muted); margin: 0 0 10px; line-height: 1.45; }
 .sol-next b { color: var(--ink); }
-.sol-pick-row { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.sol-next .w { color: #8a6400; }
+.sol-pick-row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
 .sol-pick-row .btn.on { background: var(--accent); border-color: var(--accent); color: #fff; }
-.sol-tip { font-size: 11.5px; color: var(--muted); }
-.sol-list { list-style: none; margin: 0 0 14px; padding: 0; }
-.sol-list li { display: flex; align-items: center; gap: 8px; padding: 3px 4px; border-radius: 6px; font-size: 13px; }
-.sol-list li:hover { background: #f5f6f8; }
-.sol-list .num { width: 22px; font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; }
-.sol-list .let { font-weight: 700; width: 22px; cursor: pointer; }
-.sol-list .pos { color: var(--muted); font-size: 11.5px; flex: 1; cursor: pointer; }
-.sol-list button { border: none; background: none; cursor: pointer; color: var(--muted); padding: 2px 5px; border-radius: 4px; font-size: 13px; }
-.sol-list button:hover { background: #e9ecf0; color: var(--ink); }
+.sol-tip { font-size: 11.5px; color: var(--muted); line-height: 1.4; margin: 0 0 14px; }
 .sol-display { display: flex; flex-direction: column; gap: 4px; color: var(--ink); font-size: 13.5px; }
 .sol-display input { accent-color: var(--accent); margin-right: 5px; }
 .sol-colors { display: flex; gap: 6px; flex-wrap: wrap; }

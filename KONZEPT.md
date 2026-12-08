@@ -141,9 +141,18 @@ technisch nicht geht (z. B. ein Wort quer durch ein Fragekästchen). Neue Rätse
 
 ### Lösungswort
 
-- Reiter „Lösungswort“ im Seitenpanel; Felder per **Alt + Klick** oder Modus **„Felder wählen“** (Klick = nächster
-  Lösungsbuchstabe, nochmal = entfernen). Reihenfolge = Nummer, mit ↑ ↓ änderbar.
-- Optional **Lösungswort vorgeben**: zeigt den nächsten gesuchten Buchstaben und umkreist passende Felder blau.
+- Reiter „Lösungswort“ im Seitenpanel. Das **Lösungswort ist Pflicht**: Das Textfeld gibt Länge und Reihenfolge
+  vor (Nummer = Position im Wort). Jeder Buchstabe bekommt genau ein Feld im Rätsel.
+- Kästchen pro Buchstabe zeigen den Zustand: zugeordnet · offen (gestrichelt) · Problem (bernstein, „!“:
+  Buchstabe kommt nicht frei vor, Feld hat inzwischen anderen Buchstaben, Feld leer). Darunter Hinweis in Worten.
+- **Zuordnen:** Kästchen anklicken (oder „Felder zuordnen“) → passende Felder sind blau umkreist → Klick ordnet zu
+  und springt zum nächsten offenen Buchstaben. So lässt sich z. B. der 3. Buchstabe direkt umhängen.
+  Klick aufs eigene Feld entfernt es; ein Feld eines anderen Buchstabens wechselt den Besitzer (der wird offen).
+  Falscher Buchstabe → Hinweis, keine Zuordnung. „Automatisch“ verteilt offene Buchstaben möglichst gestreut.
+- **Alt + Klick** im Rätsel: zugeordnetes Feld entfernen bzw. Feld dem ersten offenen gleichen Buchstaben geben.
+- **Wort ändern** (einfügen, löschen, anhängen): Buchstaben, die bleiben, behalten ihr Feld (Abgleich über die
+  längste gemeinsame Teilfolge). Jede Änderung einzeln rückgängig (Strg + Z auch im Wortfeld).
+- Ältere Dateien ohne Wort: Wort wird aus den Buchstaben der markierten Felder gebildet.
 - Darstellung wie im Druck: **Kreis eng um den Buchstaben, Nummer ganz rechts unten**; ein schmaler Rand in
   Hintergrundfarbe um die Zahl unterbricht den Kreis (keine fixe Lücke); optional **einfärben**
   (Orange, Gelb, Hellblau, Grün, Grau – kein Rot).

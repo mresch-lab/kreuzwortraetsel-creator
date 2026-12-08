@@ -102,6 +102,8 @@ export interface RenderInput {
   showHandle: boolean;
   /** Lösungswort: Felder, die zum nächsten gesuchten Buchstaben passen */
   solCandidates: Pos[];
+  /** Lösungswort: bisheriges Feld des Buchstabens, der gerade zugeordnet wird */
+  solActiveCell: Pos | null;
   /** Lösungsreihe: belegte Felder beim Verschieben */
   moveBadExtra: Pos[];
   /** Pflicht-Fragekästchen (Rechteck-Hilfe) */
@@ -164,7 +166,7 @@ export function renderWorld(inp: RenderInput): string {
 
   // Lösungsfelder einfärben
   const sol = p.solution;
-  if (sol?.color) for (const c of sol.cells) out.push(rect(c.r, c.c, `fill="${sol.color}" stroke="${COLOR.ink}" stroke-width="1"`));
+  if (sol?.color) for (const c of sol.cells) if (c) out.push(rect(c.r, c.c, `fill="${sol.color}" stroke="${COLOR.ink}" stroke-width="1"`));
 
   // 3) Markierungen: fixe Felder, gewähltes Wort, Cursor
   for (const k of inp.fixedKeys) {
@@ -189,7 +191,11 @@ export function renderWorld(inp: RenderInput): string {
   }
 
   // Lösungsfelder: Kreis mit Lücke rechts unten, Nummer in der Lücke
-  if (sol) sol.cells.forEach((c, i) => out.push(solutionMark(c.c * CELL, c.r * CELL, i + 1, sol.color ?? '#ffffff')));
+  if (sol) sol.cells.forEach((c, i) => c && out.push(solutionMark(c.c * CELL, c.r * CELL, i + 1, sol.color ?? '#ffffff')));
+  if (inp.solActiveCell) {
+    const c = inp.solActiveCell;
+    out.push(`<rect x="${c.c * CELL + 1.5}" y="${c.r * CELL + 1.5}" width="${CELL - 3}" height="${CELL - 3}" fill="none" stroke="${COLOR.accent}" stroke-width="2.5" rx="2"/>`);
+  }
   for (const c of inp.solCandidates) {
     out.push(`<circle cx="${c.c * CELL + SOL.cx}" cy="${c.r * CELL + SOL.cy}" r="${SOL.r}" fill="none" stroke="${COLOR.accent}" stroke-width="2" stroke-dasharray="4 3"/>`);
   }

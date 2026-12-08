@@ -147,6 +147,7 @@ function drawPage(pg: Page, p: Puzzle, o: PdfOptions, cell: number, solution: bo
   const sol = p.solution;
   if (sol) {
     sol.cells.forEach((c, i) => {
+      if (!c) return; // Buchstabe noch ohne Feld
       const x = X(c.c * CELL);
       const y = Y(c.r * CELL);
       if (sol.color) {
@@ -341,10 +342,12 @@ function drawSolutionRow(
     else pg.fillColor(1);
     pg.rect(X(bx.x), Y(bx.y), cell, cell, 'both');
     pg.fillColor(0).text(X(bx.x + SOL.boxNumX), Y(bx.y + SOL.boxNumY), String(bx.n), 'bold', SOL.boxNumSize * k);
-    if (solution && bx.letter) {
+    // Lösungsblatt: das Lösungswort selbst
+    const ch = p.solution?.target[bx.n - 1] || bx.letter;
+    if (solution && ch) {
       const size = PDF.letterSize;
-      const w = measureBold(bx.letter, size);
-      pg.text(X(bx.x + CELL / 2 - w / 2), Y(bx.y + CELL / 2 + size * 0.36), bx.letter, 'bold', size * k);
+      const w = measureBold(ch, size);
+      pg.text(X(bx.x + CELL / 2 - w / 2), Y(bx.y + CELL / 2 + size * 0.36), ch, 'bold', size * k);
     }
   }
 }

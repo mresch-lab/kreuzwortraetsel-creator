@@ -34,11 +34,14 @@ export interface Frame {
  */
 export type Mode = 'free' | 'rect';
 
-/** Lösungswort: markierte Felder, Reihenfolge = Nummer (1, 2, 3 …). */
+/**
+ * Lösungswort: Das Wort selbst gibt Länge und Reihenfolge vor. Jeder Buchstabe bekommt ein Feld im Rätsel
+ * (cells[i] gehört zu target[i]; null = noch nicht zugeordnet). Nummer = Position im Wort.
+ */
 export interface Solution {
-  cells: Pos[];
-  /** vorgegebenes Lösungswort in Rätselform (optional), z. B. „LEINWAND“ */
-  target?: string;
+  /** das Lösungswort in Rätselform, z. B. „LEINWAND“ */
+  target: string;
+  cells: (Pos | null)[];
   /** below = eigene Zeile unter dem Rätsel, inline = Reihe im Rätsel, none = nicht anzeigen */
   display: 'below' | 'inline' | 'none';
   /** below: Verschiebung gegenüber dem Standardplatz (rechtsbündig unter dem Rätsel), Zeichen-Einheiten */
@@ -232,7 +235,7 @@ export function translate(p: Puzzle, dr: number, dc: number): void {
     });
   }
   if (p.solution) {
-    p.solution.cells = p.solution.cells.map((c) => ({ r: c.r + dr, c: c.c + dc }));
+    p.solution.cells = p.solution.cells.map((c) => (c ? { r: c.r + dr, c: c.c + dc } : null));
     if (p.solution.inline) p.solution.inline = { r: p.solution.inline.r + dr, c: p.solution.inline.c + dc };
   }
 }
@@ -389,12 +392,12 @@ export function pruneLetters(p: Puzzle): void {
   for (const k of Object.keys(p.letters)) {
     if (!covered.has(k) || !p.letters[k]) delete p.letters[k];
   }
-  if (p.solution) p.solution.cells = p.solution.cells.filter((c) => covered.has(posKey(c)));
+  if (p.solution) p.solution.cells = p.solution.cells.map((c) => (c && covered.has(posKey(c)) ? c : null));
 }
 
-/** Anzahl Kästchen des Lösungsworts (markierte Felder bzw. Länge des Ziels). */
+/** Anzahl Kästchen des Lösungsworts (= Länge des Wortes). */
 export function solutionLength(s: Solution | undefined): number {
-  return s ? Math.max(s.cells.length, s.target?.length ?? 0) : 0;
+  return s?.target?.length ?? 0;
 }
 
 /** Felder der Lösungsreihe im Rätsel (Beschriftung + Kästchen), sonst leer. */
@@ -409,7 +412,10 @@ export function solutionRowCells(p: Puzzle): Pos[] {
 export function solutionLetters(p: Puzzle): string[] {
   const s = p.solution;
   if (!s) return [];
-  return Array.from({ length: solutionLength(s) }, (_, i) => (s.cells[i] ? getLetter(p, s.cells[i]) : ''));
+  return Array.from({ length: solutionLength(s) }, (_, i) => {
+    const c = s.cells[i];
+    return c ? getLetter(p, c) : '';
+  });
 }
 
 export function removeWord(p: Puzzle, id: string): void {
@@ -505,6 +511,7 @@ export function contentBounds(p: Puzzle): Bounds {
 export function isPuzzle(x: unknown): x is Puzzle {
   const p = x as Puzzle;
   if (p && typeof p === 'object' && !('mode' in p)) (p as Puzzle).mode = 'free'; // ältere Dateien
+  if (p && typeof p === 'object' && p.solution) migrateSolution(p);
   return (
     !!p &&
     p.version === 1 &&
@@ -515,4 +522,22 @@ export function isPuzzle(x: unknown): x is Puzzle {
     typeof p.letters === 'object' &&
     p.words.every((w) => typeof w.id === 'string' && isValidArrow(w.start, w.dir) && typeof w.length === 'number')
   );
+}
+
+/**
+ * Ältere Dateien: Felder ohne (oder mit kürzerem) Lösungswort → Wort aus den Buchstaben der Felder bilden,
+ * Feldliste auf die Wortlänge bringen.
+ */
+function migrateSolution(p: Puzzle): void {
+  const s = p.solution as Solution & { target?: string };
+  const cells = (Array.isArray(s.cells) ? s.cells : []) as (Pos | null)[];
+  let t = typeof s.target === 'string' ? s.target : '';
+  if (cells.length > t.length) {
+    t += cells
+      .slice(t.length)
+      .map((c) => (c ? p.letters?.[posKey(c)] || '?' : '?'))
+      .join('');
+  }
+  s.target = t;
+  s.cells = Array.from({ length: t.length }, (_, i) => cells[i] ?? null);
 }

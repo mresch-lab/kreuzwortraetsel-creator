@@ -118,7 +118,7 @@
       });
     }
     if (p.solution) {
-      p.solution.cells = p.solution.cells.map((c) => ({ r: c.r + dr, c: c.c + dc }));
+      p.solution.cells = p.solution.cells.map((c) => c ? { r: c.r + dr, c: c.c + dc } : null);
       if (p.solution.inline) p.solution.inline = { r: p.solution.inline.r + dr, c: p.solution.inline.c + dc };
     }
   }
@@ -237,10 +237,10 @@
     for (const k of Object.keys(p.letters)) {
       if (!covered.has(k) || !p.letters[k]) delete p.letters[k];
     }
-    if (p.solution) p.solution.cells = p.solution.cells.filter((c) => covered.has(posKey(c)));
+    if (p.solution) p.solution.cells = p.solution.cells.map((c) => c && covered.has(posKey(c)) ? c : null);
   }
   function solutionLength(s) {
-    return s ? Math.max(s.cells.length, s.target?.length ?? 0) : 0;
+    return s?.target?.length ?? 0;
   }
   function solutionRowCells(p) {
     const s = p.solution;
@@ -251,7 +251,10 @@
   function solutionLetters(p) {
     const s = p.solution;
     if (!s) return [];
-    return Array.from({ length: solutionLength(s) }, (_, i) => s.cells[i] ? getLetter(p, s.cells[i]) : "");
+    return Array.from({ length: solutionLength(s) }, (_, i) => {
+      const c = s.cells[i];
+      return c ? getLetter(p, c) : "";
+    });
   }
   function removeWord(p, id) {
     p.words = p.words.filter((w) => w.id !== id);
@@ -308,7 +311,18 @@
   function isPuzzle(x) {
     const p = x;
     if (p && typeof p === "object" && !("mode" in p)) p.mode = "free";
+    if (p && typeof p === "object" && p.solution) migrateSolution(p);
     return !!p && p.version === 1 && (p.mode === "free" || p.mode === "rect") && typeof p.frame?.rows === "number" && typeof p.frame?.cols === "number" && Array.isArray(p.words) && typeof p.letters === "object" && p.words.every((w) => typeof w.id === "string" && isValidArrow(w.start, w.dir) && typeof w.length === "number");
+  }
+  function migrateSolution(p) {
+    const s = p.solution;
+    const cells = Array.isArray(s.cells) ? s.cells : [];
+    let t = typeof s.target === "string" ? s.target : "";
+    if (cells.length > t.length) {
+      t += cells.slice(t.length).map((c) => c ? p.letters?.[posKey(c)] || "?" : "?").join("");
+    }
+    s.target = t;
+    s.cells = Array.from({ length: t.length }, (_, i) => cells[i] ?? null);
   }
 
   // src/core/history.ts
@@ -352,6 +366,70 @@
       return this.future.length > 0;
     }
   };
+
+  // src/core/solution.ts
+  function realignCells(oldWord, newWord, cells) {
+    const a = oldWord;
+    const b = newWord;
+    const L = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
+    for (let i2 = a.length - 1; i2 >= 0; i2--) {
+      for (let j2 = b.length - 1; j2 >= 0; j2--) {
+        L[i2][j2] = a[i2] === b[j2] ? L[i2 + 1][j2 + 1] + 1 : Math.max(L[i2 + 1][j2], L[i2][j2 + 1]);
+      }
+    }
+    const out = new Array(b.length).fill(null);
+    let i = 0;
+    let j = 0;
+    while (i < a.length && j < b.length) {
+      if (a[i] === b[j]) {
+        out[j] = cells[i] ?? null;
+        i++;
+        j++;
+      } else if (L[i + 1][j] >= L[i][j + 1]) i++;
+      else j++;
+    }
+    return out;
+  }
+  function candidatesFor(p, letter, except = -1) {
+    const s = p.solution;
+    const used = new Set((s?.cells ?? []).filter((c, i) => c && i !== except).map((c) => posKey(c)));
+    const out = [];
+    for (const [k, l] of Object.entries(p.letters)) {
+      if (l !== letter || used.has(k)) continue;
+      const [r, c] = k.split(",").map(Number);
+      out.push({ r, c });
+    }
+    return out.sort((x, y) => x.r - y.r || x.c - y.c);
+  }
+  function solutionStatus(p) {
+    const s = p.solution;
+    if (!s) return [];
+    return [...s.target].map((letter, index) => {
+      const cell = s.cells[index] ?? null;
+      const candidates = candidatesFor(p, letter, index);
+      let state;
+      if (cell) {
+        const l = getLetter(p, cell);
+        state = !l ? "empty" : l === letter ? "ok" : "mismatch";
+      } else state = candidates.length ? "open" : "missing";
+      return { index, letter, cell, state, candidates };
+    });
+  }
+  function autoAssign(s, p) {
+    let n3 = 0;
+    s.target.split("").forEach((letter, i) => {
+      if (s.cells[i]) return;
+      const cands = candidatesFor(p, letter, i);
+      if (!cands.length) return;
+      const chosen = s.cells.filter(Boolean);
+      const dist = (c) => chosen.length ? Math.min(...chosen.map((x) => Math.abs(x.r - c.r) + Math.abs(x.c - c.c))) : 0;
+      let best = cands[0];
+      for (const c of cands) if (dist(c) > dist(best)) best = c;
+      s.cells[i] = best;
+      n3++;
+    });
+    return n3;
+  }
 
   // src/core/fill.ts
   var DEFAULT_FILL = { style: "hatch", auto: "none" };
@@ -1079,7 +1157,9 @@
       out.push(rect(r, c, `fill="#fff" stroke="${COLOR.ink}" stroke-width="1"`));
     }
     const sol = p.solution;
-    if (sol?.color) for (const c of sol.cells) out.push(rect(c.r, c.c, `fill="${sol.color}" stroke="${COLOR.ink}" stroke-width="1"`));
+    if (sol?.color) {
+      for (const c of sol.cells) if (c) out.push(rect(c.r, c.c, `fill="${sol.color}" stroke="${COLOR.ink}" stroke-width="1"`));
+    }
     for (const k of inp.fixedKeys) {
       const [r, c] = k.split(",").map(Number);
       out.push(rect(r, c, `fill="${COLOR.fixed}"`));
@@ -1098,7 +1178,11 @@
         `<text x="${c * CELL + CELL / 2}" y="${r * CELL + CELL / 2 + LETTER_BASELINE}" class="letter" font-family="${esc(LETTER_FONT)}" font-size="${LETTER_SIZE}" font-weight="600" text-anchor="middle" fill="${COLOR.letter}">${esc(ch)}</text>`
       );
     }
-    if (sol) sol.cells.forEach((c, i) => out.push(solutionMark(c.c * CELL, c.r * CELL, i + 1, sol.color ?? "#ffffff")));
+    if (sol) sol.cells.forEach((c, i) => c && out.push(solutionMark(c.c * CELL, c.r * CELL, i + 1, sol.color ?? "#ffffff")));
+    if (inp.solActiveCell) {
+      const c = inp.solActiveCell;
+      out.push(`<rect x="${c.c * CELL + 1.5}" y="${c.r * CELL + 1.5}" width="${CELL - 3}" height="${CELL - 3}" fill="none" stroke="${COLOR.accent}" stroke-width="2.5" rx="2"/>`);
+    }
     for (const c of inp.solCandidates) {
       out.push(`<circle cx="${c.c * CELL + SOL.cx}" cy="${c.r * CELL + SOL.cy}" r="${SOL.r}" fill="none" stroke="${COLOR.accent}" stroke-width="2" stroke-dasharray="4 3"/>`);
     }
@@ -1671,22 +1755,32 @@
       this.root = root;
       this.host = host;
       this.q = (sel) => this.root.querySelector(sel);
-      this.textStarted = { target: false, label: false };
+      this.textStarted = { label: false };
       root.querySelectorAll(".ptab").forEach(
         (b) => b.addEventListener("click", () => this.showTab(b.dataset.tab))
       );
-      this.q("#sol-enabled").addEventListener(
-        "change",
-        (e) => host.enableSolution(e.target.checked)
-      );
+      this.q("#sol-enabled").addEventListener("change", (e) => {
+        const on = e.target.checked;
+        host.enableSolution(on);
+        if (on) setTimeout(() => this.q("#sol-target").focus(), 0);
+      });
       const target = this.q("#sol-target");
-      target.addEventListener("focus", () => this.textStarted.target = false);
       target.addEventListener("input", () => {
+        const t = normalizeInput(target.value);
+        if (t === host.getPuzzle().solution?.target) return;
         host.updateSolution((s) => {
-          const t = normalizeInput(target.value);
-          s.target = t || void 0;
-        }, !this.textStarted.target);
-        this.textStarted.target = true;
+          s.cells = realignCells(s.target, t, s.cells);
+          s.target = t;
+        }, true);
+      });
+      target.addEventListener("keydown", (e) => {
+        const k = e.key.toLowerCase();
+        if ((e.ctrlKey || e.metaKey) && (k === "z" || k === "y")) {
+          e.preventDefault();
+          e.stopPropagation();
+          host.undoRedo(k === "y" || e.shiftKey);
+          target.value = host.getPuzzle().solution?.target ?? "";
+        }
       });
       const label = this.q("#sol-label");
       label.addEventListener("focus", () => this.textStarted.label = false);
@@ -1697,9 +1791,19 @@
       for (const el of [target, label]) {
         el.addEventListener("keydown", (e) => {
           if (e.key === "Enter" || e.key === "Escape") el.blur();
+          if (e.key === "Enter" && el === target && host.getPuzzle().solution?.target) host.setActive(this.firstOpen());
         });
       }
-      this.q("#sol-pick").addEventListener("click", () => host.setPicking(!host.isPicking()));
+      this.q("#sol-pick").addEventListener("click", () => host.setActive(host.activeIndex() === null ? this.firstOpen() : null));
+      this.q("#sol-auto").addEventListener("click", () => host.autoAssign());
+      this.q("#sol-word").addEventListener("click", (e) => {
+        const b = e.target.closest("button[data-i]");
+        if (!b) return;
+        const i = +b.dataset.i;
+        const c = host.getPuzzle().solution?.cells[i];
+        host.setActive(host.activeIndex() === i ? null : i);
+        if (c) host.jumpToCell(c);
+      });
       root.querySelectorAll('input[name="sol-display"]').forEach(
         (r) => r.addEventListener("change", () => host.updateSolution((s) => s.display = r.value))
       );
@@ -1711,25 +1815,11 @@
         const b = e.target.closest("button");
         if (b) host.updateSolution((s) => s.color = SOL_COLORS[+b.dataset.i].value);
       });
-      this.q("#sol-list").addEventListener("click", (e) => {
-        const t = e.target;
-        const li = t.closest("li");
-        if (!li) return;
-        const i = +li.dataset.i;
-        const act = t.closest("[data-act]")?.dataset.act;
-        if (act === "up" || act === "down") {
-          const j = act === "up" ? i - 1 : i + 1;
-          host.updateSolution((s) => {
-            if (j < 0 || j >= s.cells.length) return;
-            [s.cells[i], s.cells[j]] = [s.cells[j], s.cells[i]];
-          });
-        } else if (act === "remove") {
-          host.updateSolution((s) => s.cells.splice(i, 1));
-        } else {
-          const c = host.getPuzzle().solution?.cells[i];
-          if (c) host.jumpToCell(c);
-        }
-      });
+    }
+    /** erster Buchstabe, der noch kein passendes Feld hat (sonst der erste) */
+    firstOpen() {
+      const st = solutionStatus(this.host.getPuzzle());
+      return st.find((x) => x.state !== "ok")?.index ?? 0;
     }
     showTab(tab) {
       this.root.querySelectorAll(".ptab").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
@@ -1743,42 +1833,49 @@
       this.q(".sol-body").hidden = !s;
       if (!s) return;
       const target = this.q("#sol-target");
-      if (document.activeElement !== target && normalizeInput(target.value) !== (s.target ?? "")) target.value = s.target ?? "";
+      if (document.activeElement !== target && normalizeInput(target.value) !== s.target) target.value = s.target;
       const label = this.q("#sol-label");
       if (document.activeElement !== label && label.value !== s.label) label.value = s.label;
       this.root.querySelectorAll('input[name="sol-display"]').forEach((r) => r.checked = r.value === s.display);
       this.root.querySelectorAll("#sol-colors button").forEach(
         (b) => b.classList.toggle("on", SOL_COLORS[+b.dataset.i].value === s.color)
       );
-      this.q("#sol-pick").classList.toggle("on", this.host.isPicking());
-      this.q("#sol-pick").textContent = this.host.isPicking() ? "Fertig" : "Felder w\xE4hlen";
-      const letters = solutionLetters(p);
-      const n3 = solutionLength(s);
-      this.q("#sol-word").innerHTML = Array.from({ length: n3 }, (_, i) => {
-        const l = letters[i];
-        const hint = !l && s.target?.[i];
-        return `<span class="${hint ? "hint" : ""}"><i>${i + 1}</i>${l || hint || ""}</span>`;
+      const active = this.host.activeIndex();
+      const pick = this.q("#sol-pick");
+      pick.classList.toggle("on", active !== null);
+      pick.textContent = active !== null ? "Fertig" : "Felder zuordnen";
+      pick.disabled = !s.target;
+      const st = solutionStatus(p);
+      this.q("#sol-auto").disabled = !st.some((x) => !x.cell && x.candidates.length);
+      const tip = {
+        ok: "hat ein Feld \u2013 Klick: anderes Feld w\xE4hlen",
+        open: "noch ohne Feld \u2013 Klick: Feld w\xE4hlen",
+        missing: "kommt im R\xE4tsel (noch) nicht frei vor",
+        mismatch: "im zugeordneten Feld steht inzwischen ein anderer Buchstabe",
+        empty: "zugeordnetes Feld ist noch leer"
+      };
+      this.q("#sol-word").innerHTML = st.map((x) => {
+        const cls = [x.state === "ok" ? "" : x.state === "open" ? "open" : "warn", x.index === active ? "active" : ""].join(" ");
+        return `<button data-i="${x.index}" class="${cls}" title="Nr. ${x.index + 1} \u201E${x.letter}\u201C: ${tip[x.state]}"><i>${x.index + 1}</i>${x.letter}</button>`;
       }).join("");
-      const next = this.host.nextNeeded();
       const nextEl = this.q("#sol-next");
-      if (next) {
-        nextEl.innerHTML = next.candidates ? `N\xE4chster Buchstabe: <b>${next.letter}</b> (Nr. ${next.index + 1}) \u2013 ${next.candidates} passende ${next.candidates === 1 ? "Feld ist" : "Felder sind"} ${this.host.isPicking() ? "blau umkreist" : "verf\xFCgbar (\u201EFelder w\xE4hlen\u201C)"}` : `N\xE4chster Buchstabe: <b>${next.letter}</b> (Nr. ${next.index + 1}) \u2013 noch kein freies Feld mit diesem Buchstaben`;
-      } else if (s.target && s.cells.length >= s.target.length) {
-        const ok = letters.join("") === s.target;
-        nextEl.innerHTML = ok ? "\u2713 L\xF6sungswort vollst\xE4ndig" : "Die markierten Felder ergeben noch nicht das L\xF6sungswort";
+      if (!s.target) {
+        nextEl.innerHTML = "Gib zuerst das <b>L\xF6sungswort</b> ein \u2013 dann bekommt jeder Buchstabe ein Feld im R\xE4tsel.";
+      } else if (active !== null && st[active]) {
+        const x = st[active];
+        nextEl.innerHTML = x.candidates.length ? `Feld f\xFCr <b>Nr. ${active + 1} \u201E${x.letter}\u201C</b> w\xE4hlen: Klick auf ein blau umkreistes Feld (${x.candidates.length} ${x.candidates.length === 1 ? "passt" : "passen"}). Esc: fertig` : `<span class="w">F\xFCr <b>\u201E${x.letter}\u201C</b> (Nr. ${active + 1}) gibt es im R\xE4tsel kein freies Feld.</span> Wort \xE4ndern oder ein Wort mit \u201E${x.letter}\u201C einbauen.`;
       } else {
-        nextEl.textContent = s.cells.length ? "" : "Felder w\xE4hlen: Klick auf Buchstabenfelder f\xFCgt sie der Reihe nach hinzu.";
+        const parts = [];
+        const missing = st.filter((x) => x.state === "missing");
+        const mism = st.filter((x) => x.state === "mismatch");
+        const empty = st.filter((x) => x.state === "empty");
+        const open = st.filter((x) => x.state === "open");
+        if (missing.length) parts.push(`<span class="w">Kein Feld mit ${missing.map((x) => `\u201E${x.letter}\u201C (Nr. ${x.index + 1})`).join(", ")} im R\xE4tsel.</span>`);
+        if (mism.length) parts.push(`<span class="w">Buchstabe ge\xE4ndert bei Nr. ${mism.map((x) => x.index + 1).join(", ")} \u2013 neues Feld w\xE4hlen.</span>`);
+        if (empty.length) parts.push(`Feld noch leer bei Nr. ${empty.map((x) => x.index + 1).join(", ")}.`);
+        if (open.length) parts.push(`Noch ohne Feld: Nr. ${open.map((x) => x.index + 1).join(", ")}.`);
+        nextEl.innerHTML = parts.length ? parts.join(" ") : "\u2713 Jeder Buchstabe hat ein Feld.";
       }
-      this.q("#sol-list").innerHTML = s.cells.map(
-        (c, i) => `<li data-i="${i}">
-          <span class="num">${i + 1}</span>
-          <span class="let">${getLetter(p, c) || "\xB7"}</span>
-          <span class="pos">Zeile ${c.r + 1}, Spalte ${c.c + 1}</span>
-          <button data-act="up" title="nach vorne">\u2191</button>
-          <button data-act="down" title="nach hinten">\u2193</button>
-          <button data-act="remove" title="entfernen">\u2715</button>
-        </li>`
-      ).join("");
     }
   };
 
@@ -2448,6 +2545,7 @@ ${xref}
     const sol = p.solution;
     if (sol) {
       sol.cells.forEach((c, i) => {
+        if (!c) return;
         const x = X(c.c * CELL);
         const y = Y(c.r * CELL);
         if (sol.color) {
@@ -2615,10 +2713,11 @@ ${xref}
       else pg.fillColor(1);
       pg.rect(X(bx.x), Y(bx.y), cell, cell, "both");
       pg.fillColor(0).text(X(bx.x + SOL.boxNumX), Y(bx.y + SOL.boxNumY), String(bx.n), "bold", SOL.boxNumSize * k);
-      if (solution && bx.letter) {
+      const ch = p.solution?.target[bx.n - 1] || bx.letter;
+      if (solution && ch) {
         const size = PDF.letterSize;
-        const w = measureBold(bx.letter, size);
-        pg.text(X(bx.x + CELL / 2 - w / 2), Y(bx.y + CELL / 2 + size * 0.36), bx.letter, "bold", size * k);
+        const w = measureBold(ch, size);
+        pg.text(X(bx.x + CELL / 2 - w / 2), Y(bx.y + CELL / 2 + size * 0.36), ch, "bold", size * k);
       }
     }
   }
@@ -2746,7 +2845,8 @@ ${xref}
       this.sugExpandedFor = null;
       this.ghost = [];
       /** Modus „Felder wählen“ fürs Lösungswort */
-      this.solPicking = false;
+      /** Lösungswort: Index des Buchstabens, dem gerade ein Feld zugeordnet wird */
+      this.solActive = null;
       this.solCandidates = [];
       this.genUsed = false;
       this.cursor = null;
@@ -2826,13 +2926,12 @@ ${xref}
         getPuzzle: () => this.p,
         updateSolution: (fn, record) => this.updateSolution(fn, record),
         enableSolution: (on) => this.enableSolution(on),
-        isPicking: () => this.solPicking,
-        setPicking: (on) => this.setPicking(on),
-        jumpToCell: (pos) => {
-          this.ensureVisibleCell(pos);
-          this.placeCursor(pos);
-        },
-        nextNeeded: () => this.nextNeeded()
+        activeIndex: () => this.solActive,
+        setActive: (i) => this.setSolActive(i),
+        autoAssign: () => this.autoAssignSolution(),
+        undoRedo: (redo) => this.action(redo ? "redo" : "undo"),
+        jumpToCell: (pos) => this.ensureVisibleCell(pos)
+        // nur hinscrollen, keine Auswahl
       });
       this.suggest = new SuggestBar(el.suggest, {
         pick: (e) => this.pickSuggestion(e),
@@ -2860,8 +2959,9 @@ ${xref}
       if (!sel) this.setSingle(null);
       for (const id of [...this.selIds]) if (!findWord(this.p, id)) this.selIds.delete(id);
       if (this.selWordId) this.selIds.add(this.selWordId);
-      const nn = this.nextNeeded();
-      void nn;
+      const sol = this.p.solution;
+      if (this.solActive !== null && (!sol || this.solActive >= sol.target.length)) this.solActive = null;
+      this.solCandidates = this.solActive !== null ? candidatesFor(this.p, sol.target[this.solActive], this.solActive) : [];
       const sug = this.suggestState();
       if (!sug) this.ghost = [];
       const fixedKeys = /* @__PURE__ */ new Set();
@@ -2915,7 +3015,8 @@ ${xref}
         conflicts: mv ? mv.result.conflicts : [],
         ghost: this.ghost,
         forced: this.forced,
-        solCandidates: this.solPicking ? this.solCandidates : [],
+        solCandidates: this.solCandidates,
+        solActiveCell: this.solActive !== null ? sol?.cells[this.solActive] ?? null : null,
         moveBadExtra: this.drag?.kind === "solrow" ? this.drag.bad : [],
         marquee: mq ? { x: Math.min(mq.a.x, mq.b.x), y: Math.min(mq.a.y, mq.b.y), w: Math.abs(mq.a.x - mq.b.x), h: Math.abs(mq.a.y - mq.b.y) } : null,
         cursor: this.cursor,
@@ -2933,7 +3034,7 @@ ${xref}
       this.applyTransform();
       this.updateProgress(stats);
       this.solPanel.update();
-      this.el.canvas.classList.toggle("sol-picking", this.solPicking);
+      this.el.canvas.classList.toggle("sol-picking", this.solActive !== null);
       this.suggest.update(sug);
       this.panel.update();
       this.updateChrome();
@@ -3377,9 +3478,9 @@ ${xref}
       }
       if (this.entry) this.finishEntry();
       const info = buildIndex(this.p).get(posKey(cell));
-      if (info && info.letterWords.length && (e.altKey || this.solPicking)) {
+      if (info && info.letterWords.length && (e.altKey || this.solActive !== null)) {
         e.preventDefault();
-        this.toggleSolutionCell(cell);
+        this.solutionClick(cell);
         return;
       }
       if (info && info.letterWords.length) {
@@ -3913,17 +4014,17 @@ ${xref}
       const moved = /* @__PURE__ */ new Set();
       for (const w of old.words) for (const c of wordCells(w)) (ids.has(w.id) ? moved : stay).add(posKey(c));
       this.p.solution.cells = s.cells.map(
-        (c) => moved.has(posKey(c)) && !stay.has(posKey(c)) ? { r: c.r + dr, c: c.c + dc } : c
+        (c) => c && moved.has(posKey(c)) && !stay.has(posKey(c)) ? { r: c.r + dr, c: c.c + dc } : c
       );
       pruneLetters(this.p);
     }
     enableSolution(on) {
       var _a;
       this.history.record(this.p);
-      if (on) (_a = this.p).solution ?? (_a.solution = { cells: [], display: "below", label: "L\xF6sungswort:", color: null });
+      if (on) (_a = this.p).solution ?? (_a.solution = { target: "", cells: [], display: "below", label: "L\xF6sungswort:", color: null });
       else {
         delete this.p.solution;
-        this.solPicking = false;
+        this.solActive = null;
       }
       this.solPanel.showTab("solution");
       this.changed();
@@ -3940,40 +4041,88 @@ ${xref}
       this.normalizeRect();
       this.changed();
     }
-    setPicking(on) {
-      if (on && !this.p.solution) this.enableSolution(true);
+    /** Zuordnen beginnen/beenden: i = Buchstabe, dem als Nächstes ein Feld gegeben wird. */
+    setSolActive(i) {
+      const s = this.p.solution;
+      if (i !== null && (!s || i >= s.target.length)) i = null;
       if (this.entry || this.clueOpen) this.finishEntry();
-      this.solPicking = on;
+      this.solActive = i;
       this.cursor = null;
-      if (on) this.showHint("Felder w\xE4hlen: Klick auf Buchstabenfelder f\xFCgt sie als n\xE4chste L\xF6sungsbuchstaben hinzu (nochmal klicken entfernt) \xB7 Esc: fertig", true);
-      else this.showHint(HINT, true);
+      if (i !== null) {
+        this.solPanel.showTab("solution");
+        this.showHint(`L\xF6sungswort Nr. ${i + 1} \u201E${s.target[i]}\u201C: Klick auf ein blau umkreistes Feld \xB7 Klick aufs eigene Feld entfernt es \xB7 Esc: fertig`, true);
+      } else this.showHint(HINT, true);
       this.render();
     }
-    toggleSolutionCell(cell) {
-      var _a;
-      this.history.record(this.p);
-      (_a = this.p).solution ?? (_a.solution = { cells: [], display: "below", label: "L\xF6sungswort:", color: null });
+    /**
+     * Klick auf ein Buchstabenfeld beim Zuordnen (oder Alt + Klick):
+     * - aktiver Buchstabe: passendes Feld zuordnen, weiter zum nächsten offenen
+     * - ohne aktiven Buchstaben: Feld entfernen bzw. dem ersten offenen gleichen Buchstaben geben
+     */
+    solutionClick(cell) {
       const s = this.p.solution;
-      const i = s.cells.findIndex((c) => c.r === cell.r && c.c === cell.c);
-      if (i >= 0) s.cells.splice(i, 1);
-      else s.cells.push(cell);
-      this.solPanel.showTab("solution");
-      this.changed();
-    }
-    /** Nächster gesuchter Buchstabe laut vorgegebenem Lösungswort (+ passende Felder). */
-    nextNeeded() {
-      this.solCandidates = [];
-      const s = this.p.solution;
-      if (!s?.target || s.cells.length >= s.target.length) return null;
-      const letter = s.target[s.cells.length];
-      const used = new Set(s.cells.map(posKey));
-      for (const [k, l] of Object.entries(this.p.letters)) {
-        if (l === letter && !used.has(k)) {
-          const [r, c] = k.split(",").map(Number);
-          this.solCandidates.push({ r, c });
-        }
+      if (!s || !s.target) {
+        if (!s) this.enableSolution(true);
+        this.solPanel.showTab("solution");
+        this.flash("Zuerst das L\xF6sungswort eingeben \u2013 dann bekommt jeder Buchstabe ein Feld");
+        return;
       }
-      return { index: s.cells.length, letter, candidates: this.solCandidates.length };
+      const k = posKey(cell);
+      const letter = getLetter(this.p, cell);
+      const owner = s.cells.findIndex((c) => c && posKey(c) === k);
+      const i = this.solActive;
+      if (i === null) {
+        if (owner >= 0) {
+          this.history.record(this.p);
+          s.cells[owner] = null;
+          this.flash(`Feld von Nr. ${owner + 1} \u201E${s.target[owner]}\u201C entfernt`);
+          this.changed();
+          return;
+        }
+        const j = [...s.target].findIndex((ch, x) => ch === letter && !s.cells[x]);
+        if (j < 0) {
+          this.flash(
+            !letter ? "Das Feld ist noch leer \u2013 Buchstabe zuerst eintragen" : s.target.includes(letter) ? `Alle \u201E${letter}\u201C des L\xF6sungsworts haben schon ein Feld` : `\u201E${letter}\u201C kommt im L\xF6sungswort nicht vor`
+          );
+          return;
+        }
+        this.history.record(this.p);
+        s.cells[j] = cell;
+        this.flash(`Feld f\xFCr Nr. ${j + 1} \u201E${letter}\u201C`);
+        this.changed();
+        return;
+      }
+      const want = s.target[i];
+      if (owner === i) {
+        this.history.record(this.p);
+        s.cells[i] = null;
+        this.flash(`Feld von Nr. ${i + 1} entfernt \u2013 anderes Feld w\xE4hlen`);
+        this.changed();
+        return;
+      }
+      if (letter && letter !== want) {
+        this.flash(`Hier steht \u201E${letter}\u201C \u2013 gesucht ist \u201E${want}\u201C (Nr. ${i + 1})`);
+        return;
+      }
+      this.history.record(this.p);
+      if (owner >= 0) s.cells[owner] = null;
+      s.cells[i] = cell;
+      const st = solutionStatus(this.p);
+      const next = st.find((x) => x.index > i && x.state !== "ok") ?? st.find((x) => x.state !== "ok");
+      if (owner >= 0) this.flash(`Feld geh\xF6rte bisher zu Nr. ${owner + 1} \u2013 die ist jetzt wieder offen`, 4e3);
+      else if (!next) this.flash("\u2713 Jeder Buchstabe des L\xF6sungsworts hat ein Feld", 4e3);
+      this.changed();
+      this.setSolActive(next ? next.index : null);
+    }
+    autoAssignSolution() {
+      const s = this.p.solution;
+      if (!s) return;
+      this.history.record(this.p);
+      const n3 = autoAssign(s, this.p);
+      const rest = solutionStatus(this.p).filter((x) => x.state !== "ok").length;
+      this.solActive = null;
+      this.flash(n3 ? `${n3} Buchstaben zugeordnet${rest ? ` \u2013 ${rest} noch ohne passendes Feld` : " \u2713"}` : "Kein passendes freies Feld gefunden");
+      this.changed();
     }
     /** Felder der Lösungsreihe, die nicht frei sind. */
     solRowConflicts() {
@@ -4328,8 +4477,8 @@ ${xref}
         }
         return;
       }
-      if (e.key === "Escape" && this.solPicking) {
-        this.setPicking(false);
+      if (e.key === "Escape" && this.solActive !== null) {
+        this.setSolActive(null);
         return;
       }
       if (e.key === "Escape") {

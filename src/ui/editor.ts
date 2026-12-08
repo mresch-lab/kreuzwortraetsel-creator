@@ -42,6 +42,7 @@ import {
   type WordShape,
 } from '../core/model';
 import { History } from '../core/history';
+import { autoAssign, candidatesFor, solutionStatus } from '../core/solution';
 import { autoFilled, explicitBlocked, fillOf, pruneBlocked, toggleBlocked } from '../core/fill';
 import { clueOptions, extendRunShape, forcedClueCells, frameStats, isClosed, openRuns, type ForcedCell, type FrameStats, type Run } from '../core/analysis';
 import { collectLetters, isClip, makeClip, placeGroup, without, type Clip, type GroupResult } from '../core/group';
@@ -149,7 +150,8 @@ export class Editor implements PanelHost {
   private ghost: { pos: Pos; ch: string }[] = [];
   private solPanel: SolutionPanel;
   /** Modus „Felder wählen“ fürs Lösungswort */
-  private solPicking = false;
+  /** Lösungswort: Index des Buchstabens, dem gerade ein Feld zugeordnet wird */
+  private solActive: number | null = null;
   private solCandidates: Pos[] = [];
   private clueSug: ClueSuggestions;
   private genUsed = false;
@@ -199,13 +201,11 @@ export class Editor implements PanelHost {
       getPuzzle: () => this.p,
       updateSolution: (fn, record) => this.updateSolution(fn, record),
       enableSolution: (on) => this.enableSolution(on),
-      isPicking: () => this.solPicking,
-      setPicking: (on) => this.setPicking(on),
-      jumpToCell: (pos) => {
-        this.ensureVisibleCell(pos);
-        this.placeCursor(pos);
-      },
-      nextNeeded: () => this.nextNeeded(),
+      activeIndex: () => this.solActive,
+      setActive: (i) => this.setSolActive(i),
+      autoAssign: () => this.autoAssignSolution(),
+      undoRedo: (redo) => this.action(redo ? 'redo' : 'undo'),
+      jumpToCell: (pos) => this.ensureVisibleCell(pos), // nur hinscrollen, keine Auswahl
     });
     this.suggest = new SuggestBar(el.suggest, {
       pick: (e) => this.pickSuggestion(e),
@@ -235,8 +235,10 @@ export class Editor implements PanelHost {
     if (!sel) this.setSingle(null);
     for (const id of [...this.selIds]) if (!findWord(this.p, id)) this.selIds.delete(id);
     if (this.selWordId) this.selIds.add(this.selWordId);
-    const nn = this.nextNeeded();
-    void nn;
+    // Lösungswort: passende Felder für den aktiven Buchstaben
+    const sol = this.p.solution;
+    if (this.solActive !== null && (!sol || this.solActive >= sol.target.length)) this.solActive = null;
+    this.solCandidates = this.solActive !== null ? candidatesFor(this.p, sol!.target[this.solActive], this.solActive) : [];
     const sug = this.suggestState();
     if (!sug) this.ghost = [];
     const fixedKeys = new Set<string>();
@@ -297,7 +299,8 @@ export class Editor implements PanelHost {
       conflicts: mv ? mv.result!.conflicts : [],
       ghost: this.ghost,
       forced: this.forced,
-      solCandidates: this.solPicking ? this.solCandidates : [],
+      solCandidates: this.solCandidates,
+      solActiveCell: this.solActive !== null ? (sol?.cells[this.solActive] ?? null) : null,
       moveBadExtra: this.drag?.kind === 'solrow' ? this.drag.bad : [],
       marquee: mq
         ? { x: Math.min(mq.a.x, mq.b.x), y: Math.min(mq.a.y, mq.b.y), w: Math.abs(mq.a.x - mq.b.x), h: Math.abs(mq.a.y - mq.b.y) }
@@ -317,7 +320,7 @@ export class Editor implements PanelHost {
     this.applyTransform();
     this.updateProgress(stats);
     this.solPanel.update();
-    this.el.canvas.classList.toggle('sol-picking', this.solPicking);
+    this.el.canvas.classList.toggle('sol-picking', this.solActive !== null);
     this.suggest.update(sug);
     this.panel.update();
     this.updateChrome();
@@ -820,9 +823,9 @@ export class Editor implements PanelHost {
 
     const info = buildIndex(this.p).get(posKey(cell));
     // Lösungswort: Alt + Klick oder Modus „Felder wählen“
-    if (info && info.letterWords.length && (e.altKey || this.solPicking)) {
+    if (info && info.letterWords.length && (e.altKey || this.solActive !== null)) {
       e.preventDefault();
-      this.toggleSolutionCell(cell);
+      this.solutionClick(cell);
       return;
     }
     if (info && info.letterWords.length) {
@@ -1393,17 +1396,17 @@ export class Editor implements PanelHost {
     const moved = new Set<string>();
     for (const w of old.words) for (const c of wordCells(w)) (ids.has(w.id) ? moved : stay).add(posKey(c));
     this.p.solution.cells = s.cells.map((c) =>
-      moved.has(posKey(c)) && !stay.has(posKey(c)) ? { r: c.r + dr, c: c.c + dc } : c,
+      c && moved.has(posKey(c)) && !stay.has(posKey(c)) ? { r: c.r + dr, c: c.c + dc } : c,
     );
     pruneLetters(this.p);
   }
 
   private enableSolution(on: boolean): void {
     this.history.record(this.p);
-    if (on) this.p.solution ??= { cells: [], display: 'below', label: 'Lösungswort:', color: null };
+    if (on) this.p.solution ??= { target: '', cells: [], display: 'below', label: 'Lösungswort:', color: null };
     else {
       delete this.p.solution;
-      this.solPicking = false;
+      this.solActive = null;
     }
     this.solPanel.showTab('solution');
     this.changed();
@@ -1422,41 +1425,97 @@ export class Editor implements PanelHost {
     this.changed();
   }
 
-  private setPicking(on: boolean): void {
-    if (on && !this.p.solution) this.enableSolution(true);
+  /** Zuordnen beginnen/beenden: i = Buchstabe, dem als Nächstes ein Feld gegeben wird. */
+  private setSolActive(i: number | null): void {
+    const s = this.p.solution;
+    if (i !== null && (!s || i >= s.target.length)) i = null;
     if (this.entry || this.clueOpen) this.finishEntry();
-    this.solPicking = on;
+    this.solActive = i;
     this.cursor = null;
-    if (on) this.showHint('Felder wählen: Klick auf Buchstabenfelder fügt sie als nächste Lösungsbuchstaben hinzu (nochmal klicken entfernt) · Esc: fertig', true);
-    else this.showHint(HINT, true);
+    if (i !== null) {
+      this.solPanel.showTab('solution');
+      this.showHint(`Lösungswort Nr. ${i + 1} „${s!.target[i]}“: Klick auf ein blau umkreistes Feld · Klick aufs eigene Feld entfernt es · Esc: fertig`, true);
+    } else this.showHint(HINT, true);
     this.render();
   }
 
-  private toggleSolutionCell(cell: Pos): void {
-    this.history.record(this.p);
-    this.p.solution ??= { cells: [], display: 'below', label: 'Lösungswort:', color: null };
+  /**
+   * Klick auf ein Buchstabenfeld beim Zuordnen (oder Alt + Klick):
+   * - aktiver Buchstabe: passendes Feld zuordnen, weiter zum nächsten offenen
+   * - ohne aktiven Buchstaben: Feld entfernen bzw. dem ersten offenen gleichen Buchstaben geben
+   */
+  private solutionClick(cell: Pos): void {
     const s = this.p.solution;
-    const i = s.cells.findIndex((c) => c.r === cell.r && c.c === cell.c);
-    if (i >= 0) s.cells.splice(i, 1);
-    else s.cells.push(cell);
-    this.solPanel.showTab('solution');
+    if (!s || !s.target) {
+      if (!s) this.enableSolution(true);
+      this.solPanel.showTab('solution');
+      this.flash('Zuerst das Lösungswort eingeben – dann bekommt jeder Buchstabe ein Feld');
+      return;
+    }
+    const k = posKey(cell);
+    const letter = getLetter(this.p, cell);
+    const owner = s.cells.findIndex((c) => c && posKey(c) === k);
+    const i = this.solActive;
+
+    if (i === null) {
+      if (owner >= 0) {
+        this.history.record(this.p);
+        s.cells[owner] = null;
+        this.flash(`Feld von Nr. ${owner + 1} „${s.target[owner]}“ entfernt`);
+        this.changed();
+        return;
+      }
+      const j = [...s.target].findIndex((ch, x) => ch === letter && !s.cells[x]);
+      if (j < 0) {
+        this.flash(
+          !letter
+            ? 'Das Feld ist noch leer – Buchstabe zuerst eintragen'
+            : s.target.includes(letter)
+              ? `Alle „${letter}“ des Lösungsworts haben schon ein Feld`
+              : `„${letter}“ kommt im Lösungswort nicht vor`,
+        );
+        return;
+      }
+      this.history.record(this.p);
+      s.cells[j] = cell;
+      this.flash(`Feld für Nr. ${j + 1} „${letter}“`);
+      this.changed();
+      return;
+    }
+
+    // aktiver Buchstabe
+    const want = s.target[i];
+    if (owner === i) {
+      this.history.record(this.p);
+      s.cells[i] = null;
+      this.flash(`Feld von Nr. ${i + 1} entfernt – anderes Feld wählen`);
+      this.changed();
+      return;
+    }
+    if (letter && letter !== want) {
+      this.flash(`Hier steht „${letter}“ – gesucht ist „${want}“ (Nr. ${i + 1})`);
+      return;
+    }
+    this.history.record(this.p);
+    if (owner >= 0) s.cells[owner] = null; // Feld wechselt den Besitzer
+    s.cells[i] = cell;
+    const st = solutionStatus(this.p);
+    const next = st.find((x) => x.index > i && x.state !== 'ok') ?? st.find((x) => x.state !== 'ok');
+    if (owner >= 0) this.flash(`Feld gehörte bisher zu Nr. ${owner + 1} – die ist jetzt wieder offen`, 4000);
+    else if (!next) this.flash('✓ Jeder Buchstabe des Lösungsworts hat ein Feld', 4000);
     this.changed();
+    this.setSolActive(next ? next.index : null);
   }
 
-  /** Nächster gesuchter Buchstabe laut vorgegebenem Lösungswort (+ passende Felder). */
-  private nextNeeded(): { index: number; letter: string; candidates: number } | null {
-    this.solCandidates = [];
+  private autoAssignSolution(): void {
     const s = this.p.solution;
-    if (!s?.target || s.cells.length >= s.target.length) return null;
-    const letter = s.target[s.cells.length];
-    const used = new Set(s.cells.map(posKey));
-    for (const [k, l] of Object.entries(this.p.letters)) {
-      if (l === letter && !used.has(k)) {
-        const [r, c] = k.split(',').map(Number);
-        this.solCandidates.push({ r, c });
-      }
-    }
-    return { index: s.cells.length, letter, candidates: this.solCandidates.length };
+    if (!s) return;
+    this.history.record(this.p);
+    const n = autoAssign(s, this.p);
+    const rest = solutionStatus(this.p).filter((x) => x.state !== 'ok').length;
+    this.solActive = null;
+    this.flash(n ? `${n} Buchstaben zugeordnet${rest ? ` – ${rest} noch ohne passendes Feld` : ' ✓'}` : 'Kein passendes freies Feld gefunden');
+    this.changed();
   }
 
   /** Felder der Lösungsreihe, die nicht frei sind. */
@@ -1840,8 +1899,8 @@ export class Editor implements PanelHost {
       }
       return;
     }
-    if (e.key === 'Escape' && this.solPicking) {
-      this.setPicking(false);
+    if (e.key === 'Escape' && this.solActive !== null) {
+      this.setSolActive(null);
       return;
     }
     if (e.key === 'Escape') {
