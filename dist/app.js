@@ -135,7 +135,7 @@
       if (ci.letterWords.length > 0) fail("Ein Fragek\xE4stchen kann nicht auf einem Buchstabenfeld liegen", cand.clue);
       if (ci.clueWords.length >= 2) fail("Dieses Fragek\xE4stchen hat schon zwei Fragen", cand.clue);
       else if (ci.clueWords.length === 1 && !isSplitPair(ci.clueWords[0].start, cand.start)) {
-        fail("Geteiltes Fragek\xE4stchen: ein Wort beginnt rechts daneben, das andere darunter", cand.clue);
+        fail("Geteiltes Fragek\xE4stchen: die beiden W\xF6rter m\xFCssen auf verschiedenen Seiten beginnen", cand.clue);
       }
     }
     const newCellKeys = /* @__PURE__ */ new Set();
@@ -225,9 +225,10 @@
     else delete p.letters[k];
   }
   function isSplitPair(a, b) {
-    return a === "right" && b === "below" || a === "below" && b === "right";
+    return a !== b;
   }
-  var halfOrder = (w) => w.start === "below" ? 1 : 0;
+  var SIDE_RANK = { above: 0, right: 1, left: 2, below: 3 };
+  var halfOrder = (w) => SIDE_RANK[w.start];
   function sortedWords(p) {
     return [...p.words].sort(
       (a, b) => a.clue.r - b.clue.r || a.clue.c - b.clue.c || halfOrder(a) - halfOrder(b)
@@ -680,7 +681,10 @@
       seenClue.add(ck);
       out.push(renderClueCell(p, w.clue, inp));
     }
-    for (const w of p.words) out.push(renderArrow(w, wordsAtClue(p, w.clue).length > 1));
+    for (const w of p.words) {
+      const ws = wordsAtClue(p, w.clue);
+      out.push(renderArrow(w, ws.length > 1 ? ws.findIndex((x) => x.id === w.id) : -1));
+    }
     if (inp.cursor) {
       const { r, c } = inp.cursor;
       out.push(
@@ -830,7 +834,7 @@
     });
     return parts.join("");
   }
-  function renderArrow(w, split) {
+  function renderArrow(w, half) {
     const s = startPos(w);
     const x = s.c * CELL;
     const y = s.r * CELL;
@@ -839,7 +843,7 @@
     const L = 6.5;
     if (isStraight(w)) {
       if (w.dir === "across") {
-        const yc = split ? y + CELL / 4 : y + CELL / 2;
+        const yc = half === 0 ? y + CELL / 4 : half === 1 ? y + 3 * CELL / 4 : y + CELL / 2;
         return tri([[x, yc - T], [x + L, yc], [x, yc + T]]);
       }
       const xc = x + CELL / 2;
@@ -886,7 +890,7 @@
         `<rect x="${cell.c * CELL + 4}" y="${cell.r * CELL + 4}" width="${CELL - 8}" height="${CELL - 8}" fill="none" stroke="${COLOR.accent}" stroke-width="2" stroke-dasharray="3 3" rx="3"/>`
       );
     }
-    out.push(renderArrow({ ...pv.shape, id: "", text: "" }, false));
+    out.push(renderArrow({ ...pv.shape, id: "", text: "" }, -1));
     const cells = wordCells(pv.shape);
     const last = cells[cells.length - 1];
     if (last) {

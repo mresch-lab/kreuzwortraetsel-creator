@@ -166,7 +166,10 @@ export function renderWorld(inp: RenderInput): string {
   }
 
   // 6) Pfeile
-  for (const w of p.words) out.push(renderArrow(w, wordsAtClue(p, w.clue).length > 1));
+  for (const w of p.words) {
+    const ws = wordsAtClue(p, w.clue);
+    out.push(renderArrow(w, ws.length > 1 ? ws.findIndex((x) => x.id === w.id) : -1));
+  }
 
   // 7) Cursor-Rahmen
   if (inp.cursor) {
@@ -352,7 +355,8 @@ function renderClueCell(p: Puzzle, pos: Pos, inp: RenderInput): string {
 }
 
 /** Pfeile wie in gedruckten Schwedenrätseln: kleine Dreiecke, geknickte mit kurzer Linie. */
-function renderArrow(w: Word, split: boolean): string {
+/** half: 0 = obere, 1 = untere Hälfte eines geteilten Kästchens, -1 = ungeteilt */
+function renderArrow(w: Word, half: number): string {
   const s = startPos(w);
   const x = s.c * CELL;
   const y = s.r * CELL;
@@ -363,8 +367,8 @@ function renderArrow(w: Word, split: boolean): string {
 
   if (isStraight(w)) {
     if (w.dir === 'across') {
-      // Frage links daneben, Pfeil nach rechts; bei geteiltem Kästchen auf Höhe der oberen Hälfte
-      const yc = split ? y + CELL / 4 : y + CELL / 2;
+      // Frage links daneben, Pfeil nach rechts; bei geteiltem Kästchen auf Höhe der eigenen Hälfte
+      const yc = half === 0 ? y + CELL / 4 : half === 1 ? y + (3 * CELL) / 4 : y + CELL / 2;
       return tri([[x, yc - T], [x + L, yc], [x, yc + T]]);
     }
     const xc = x + CELL / 2;
@@ -416,7 +420,7 @@ function renderPreview(pv: Preview): string {
       `<rect x="${cell.c * CELL + 4}" y="${cell.r * CELL + 4}" width="${CELL - 8}" height="${CELL - 8}" fill="none" stroke="${COLOR.accent}" stroke-width="2" stroke-dasharray="3 3" rx="3"/>`,
     );
   }
-  out.push(renderArrow({ ...pv.shape, id: '', text: '' }, false));
+  out.push(renderArrow({ ...pv.shape, id: '', text: '' }, -1));
   // Länge anzeigen
   const cells = wordCells(pv.shape);
   const last = cells[cells.length - 1];

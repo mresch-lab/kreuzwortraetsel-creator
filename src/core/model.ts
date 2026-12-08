@@ -232,7 +232,7 @@ export function checkPlacement(p: Puzzle, cand: WordShape, opts: { frameUnlocked
     if (ci.letterWords.length > 0) fail('Ein Fragekästchen kann nicht auf einem Buchstabenfeld liegen', cand.clue);
     if (ci.clueWords.length >= 2) fail('Dieses Fragekästchen hat schon zwei Fragen', cand.clue);
     else if (ci.clueWords.length === 1 && !isSplitPair(ci.clueWords[0].start, cand.start)) {
-      fail('Geteiltes Fragekästchen: ein Wort beginnt rechts daneben, das andere darunter', cand.clue);
+      fail('Geteiltes Fragekästchen: die beiden Wörter müssen auf verschiedenen Seiten beginnen', cand.clue);
     }
   }
 
@@ -348,15 +348,16 @@ export function setLetter(p: Puzzle, pos: Pos, ch: string): void {
 }
 
 /**
- * Geteiltes Fragekästchen: ein Wort beginnt rechts daneben (obere Hälfte),
- * das andere darunter (untere Hälfte). Laufrichtung ist jeweils frei.
+ * Geteiltes Fragekästchen: die beiden Wörter beginnen auf verschiedenen Seiten
+ * (z. B. rechts daneben + darunter, oder darüber + rechts daneben in der untersten Zeile).
  */
 export function isSplitPair(a: Side, b: Side): boolean {
-  return (a === 'right' && b === 'below') || (a === 'below' && b === 'right');
+  return a !== b;
 }
 
-/** 0 = obere Hälfte (beginnt rechts), 1 = untere Hälfte */
-const halfOrder = (w: Word) => (w.start === 'below' ? 1 : 0);
+/** Reihenfolge der Hälften: das Wort, das weiter oben beginnt, steht oben. */
+const SIDE_RANK: Record<Side, number> = { above: 0, right: 1, left: 2, below: 3 };
+const halfOrder = (w: Word) => SIDE_RANK[w.start];
 
 /** Lesereihenfolge: Fragekästchen von oben links nach unten rechts, obere vor unterer Hälfte. */
 export function sortedWords(p: Puzzle): Word[] {
