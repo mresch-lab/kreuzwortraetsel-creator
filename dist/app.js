@@ -177,8 +177,8 @@
       const last = cells[cells.length - 1];
       const before = { r: first.r - st.r, c: first.c - st.c };
       const after = { r: last.r + st.r, c: last.c + st.c };
-      for (const n2 of [before, after]) {
-        if (isLetter(posKey(n2))) fail("Das Wort w\xFCrde nahtlos an andere Buchstaben anschlie\xDFen", n2);
+      for (const n3 of [before, after]) {
+        if (isLetter(posKey(n3))) fail("Das Wort w\xFCrde nahtlos an andere Buchstaben anschlie\xDFen", n3);
       }
     }
     for (const w of p.words) {
@@ -245,8 +245,8 @@
   function solutionRowCells(p) {
     const s = p.solution;
     if (!s || s.display !== "inline" || !s.inline) return [];
-    const n2 = solutionLength(s);
-    return Array.from({ length: n2 + 1 }, (_, i) => ({ r: s.inline.r, c: s.inline.c + i }));
+    const n3 = solutionLength(s);
+    return Array.from({ length: n3 + 1 }, (_, i) => ({ r: s.inline.r, c: s.inline.c + i }));
   }
   function solutionLetters(p) {
     const s = p.solution;
@@ -495,11 +495,11 @@
       for (let c = 0; c < p.frame.cols; c++) {
         const info = idx.get(key(r, c));
         const isClue = !!info?.clueWords.length;
-        const n2 = info?.letterWords.length ?? 0;
-        if (isClue || n2 || solRow.has(key(r, c))) filled++;
+        const n3 = info?.letterWords.length ?? 0;
+        if (isClue || n3 || solRow.has(key(r, c))) filled++;
         else holes.push({ r, c });
-        if (n2) letters++;
-        if (n2 >= 2) checked++;
+        if (n3) letters++;
+        if (n3 >= 2) checked++;
       }
     }
     return { total: p.frame.rows * p.frame.cols, filled, letters, checked, holes };
@@ -747,10 +747,10 @@
               segs = [];
               break;
             }
-            let n2 = chars.length - 1;
-            while (n2 > 1 && !fits(chars.slice(0, n2).join("") + "-")) n2--;
-            lines.push(chars.slice(0, n2).join("") + "-");
-            segs = [{ text: chars.slice(n2).join(""), soft: false }];
+            let n3 = chars.length - 1;
+            while (n3 > 1 && !fits(chars.slice(0, n3).join("") + "-")) n3--;
+            lines.push(chars.slice(0, n3).join("") + "-");
+            segs = [{ text: chars.slice(n3).join(""), soft: false }];
           }
         }
       }
@@ -952,11 +952,11 @@
     /** Breite der Beschriftung vor der Lösungszeile unter dem Rätsel */
     labelWidth: 120
   };
-  function solNumBox(n2) {
+  function solNumBox(n3) {
     const pad = SOL.numPad;
     const x1 = Math.min(SOL.numRight + pad, CELL - SOL.numEdge);
     const y1 = Math.min(SOL.numY + pad, CELL - SOL.numEdge);
-    const x0 = SOL.numRight - String(n2).length * SOL.numDigitW * SOL.numSize - pad;
+    const x0 = SOL.numRight - String(n3).length * SOL.numDigitW * SOL.numSize - pad;
     const y0 = SOL.numY - SOL.numCapH * SOL.numSize - pad;
     return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
   }
@@ -977,8 +977,8 @@
   function solutionRowLayout(p, right, bottom) {
     const s = p.solution;
     if (!s || s.display === "none") return null;
-    const n2 = solutionLength(s);
-    if (!n2) return null;
+    const n3 = solutionLength(s);
+    if (!n3) return null;
     const letters = solutionLetters(p);
     const target = s.target ?? "";
     const mk = (x, y, i) => ({
@@ -994,16 +994,16 @@
       const y02 = s.inline.r * CELL;
       return {
         label: { x: x02, y: y02, w: CELL, h: CELL, text: s.label, inline: true },
-        boxes: Array.from({ length: n2 }, (_, i) => mk(x02 + (i + 1) * CELL, y02, i))
+        boxes: Array.from({ length: n3 }, (_, i) => mk(x02 + (i + 1) * CELL, y02, i))
       };
     }
     const lw = s.label.trim() ? SOL.labelWidth : 0;
     const off = s.offset ?? { x: 0, y: 0 };
     const y0 = bottom + SOL.belowGap + off.y;
-    const x0 = right - n2 * CELL + off.x;
+    const x0 = right - n3 * CELL + off.x;
     return {
       label: lw ? { x: x0 - lw, y: y0, w: lw, h: CELL, text: s.label, inline: false } : null,
-      boxes: Array.from({ length: n2 }, (_, i) => mk(x0 + i * CELL, y0, i))
+      boxes: Array.from({ length: n3 }, (_, i) => mk(x0 + i * CELL, y0, i))
     };
   }
   function loadHyphenation(onReady) {
@@ -1157,9 +1157,9 @@
     }
     return out.join("");
   }
-  function solutionMark(x, y, n2, bg) {
-    const b = solNumBox(n2);
-    return `<circle cx="${x + SOL.cx}" cy="${y + SOL.cy}" r="${SOL.r}" fill="none" stroke="${COLOR.ink}" stroke-width="${SOL.stroke}" pointer-events="none"/><rect x="${x + b.x}" y="${y + b.y}" width="${b.w}" height="${b.h}" rx="${SOL.numPad}" fill="${bg}" pointer-events="none"/><text x="${x + SOL.numRight}" y="${y + SOL.numY}" font-family="${esc(LETTER_FONT)}" font-size="${SOL.numSize}" font-weight="700" text-anchor="end" fill="${COLOR.ink}" pointer-events="none">${n2}</text>`;
+  function solutionMark(x, y, n3, bg) {
+    const b = solNumBox(n3);
+    return `<circle cx="${x + SOL.cx}" cy="${y + SOL.cy}" r="${SOL.r}" fill="none" stroke="${COLOR.ink}" stroke-width="${SOL.stroke}" pointer-events="none"/><rect x="${x + b.x}" y="${y + b.y}" width="${b.w}" height="${b.h}" rx="${SOL.numPad}" fill="${bg}" pointer-events="none"/><text x="${x + SOL.numRight}" y="${y + SOL.numY}" font-family="${esc(LETTER_FONT)}" font-size="${SOL.numSize}" font-weight="700" text-anchor="end" fill="${COLOR.ink}" pointer-events="none">${n3}</text>`;
   }
   function solutionRowFor(p) {
     const a = puzzleArea(p) ?? { minR: 0, minC: 0, maxR: p.frame.rows - 1, maxC: p.frame.cols - 1 };
@@ -1619,8 +1619,8 @@
       document.head.appendChild(s);
     }
     /** Eintrag für Zifferntaste 1–9 (oder null). */
-    itemForKey(n2) {
-      return this.el.hidden ? null : this.items[n2 - 1] ?? null;
+    itemForKey(n3) {
+      return this.el.hidden ? null : this.items[n3 - 1] ?? null;
     }
     update(st) {
       if (!st) {
@@ -1753,8 +1753,8 @@
       this.q("#sol-pick").classList.toggle("on", this.host.isPicking());
       this.q("#sol-pick").textContent = this.host.isPicking() ? "Fertig" : "Felder w\xE4hlen";
       const letters = solutionLetters(p);
-      const n2 = solutionLength(s);
-      this.q("#sol-word").innerHTML = Array.from({ length: n2 }, (_, i) => {
+      const n3 = solutionLength(s);
+      this.q("#sol-word").innerHTML = Array.from({ length: n3 }, (_, i) => {
         const l = letters[i];
         const hint = !l && s.target?.[i];
         return `<span class="${hint ? "hint" : ""}"><i>${i + 1}</i>${l || hint || ""}</span>`;
@@ -2124,8 +2124,8 @@
       this.x = (mm) => n(mm * MM);
       this.y = (mm) => n((A4.h - mm) * MM);
     }
-    fillColor(gray) {
-      this.ops.push(`${n(gray)} g`);
+    fillColor(gray2) {
+      this.ops.push(`${n(gray2)} g`);
       return this;
     }
     /** Füllfarbe als #rrggbb */
@@ -2168,8 +2168,8 @@
       this.ops.push(`q 1 j 1 J BT /${f} ${n(sizeMm * MM)} Tf 1 Tr ${this.x(x)} ${this.y(y)} Td (${encodeText(s)}) Tj ET Q`);
       return this;
     }
-    strokeColor(gray) {
-      this.ops.push(`${n(gray)} G`);
+    strokeColor(gray2) {
+      this.ops.push(`${n(gray2)} G`);
       return this;
     }
     lineWidth(mm) {
@@ -2260,6 +2260,87 @@ ${xref}
     return s.length;
   }
 
+  // src/core/svgwriter.ts
+  var FONT = "Helvetica, Arial, 'Liberation Sans', sans-serif";
+  var n2 = (v) => (Math.round(v * 1e3) / 1e3).toString();
+  var gray = (g) => {
+    const v = Math.round(g * 255);
+    return `rgb(${v},${v},${v})`;
+  };
+  var esc2 = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  var SvgPage = class {
+    constructor() {
+      this.els = [];
+      this.fill = "#000";
+      this.stroke = "#000";
+      this.lw = 0.25;
+      this.strokeAttrs = () => `stroke="${this.stroke}" stroke-width="${n2(this.lw)}"`;
+    }
+    fillColor(g) {
+      this.fill = gray(g);
+      return this;
+    }
+    fillHex(hex) {
+      this.fill = hex;
+      return this;
+    }
+    strokeColor(g) {
+      this.stroke = gray(g);
+      return this;
+    }
+    strokeHex(hex) {
+      this.stroke = hex;
+      return this;
+    }
+    lineWidth(mm) {
+      this.lw = mm;
+      return this;
+    }
+    rect(x, y, w, h, mode) {
+      const f = mode === "stroke" ? "none" : this.fill;
+      const s = mode === "fill" ? 'stroke="none"' : this.strokeAttrs();
+      this.els.push(`<rect x="${n2(x)}" y="${n2(y)}" width="${n2(w)}" height="${n2(h)}" fill="${f}" ${s}/>`);
+      return this;
+    }
+    line(x1, y1, x2, y2) {
+      this.els.push(`<line x1="${n2(x1)}" y1="${n2(y1)}" x2="${n2(x2)}" y2="${n2(y2)}" ${this.strokeAttrs()}/>`);
+      return this;
+    }
+    polygon(pts) {
+      this.els.push(`<polygon points="${pts.map(([x, y]) => `${n2(x)},${n2(y)}`).join(" ")}" fill="${this.fill}"/>`);
+      return this;
+    }
+    arc(cx, cy, r, fromDeg, toDeg) {
+      if (Math.abs(toDeg - fromDeg) >= 360) {
+        this.els.push(`<circle cx="${n2(cx)}" cy="${n2(cy)}" r="${n2(r)}" fill="none" ${this.strokeAttrs()}/>`);
+        return this;
+      }
+      const pt = (d) => [cx + r * Math.cos(d * Math.PI / 180), cy + r * Math.sin(d * Math.PI / 180)];
+      const [sx, sy] = pt(fromDeg);
+      const [ex, ey] = pt(toDeg);
+      const large = Math.abs(toDeg - fromDeg) > 180 ? 1 : 0;
+      this.els.push(`<path d="M ${n2(sx)} ${n2(sy)} A ${n2(r)} ${n2(r)} 0 ${large} 1 ${n2(ex)} ${n2(ey)}" fill="none" ${this.strokeAttrs()}/>`);
+      return this;
+    }
+    text(x, y, s, font, sizeMm, scaleX = 1) {
+      const w = font === "bold" ? "bold" : "normal";
+      const t = scaleX === 1 ? `translate(${n2(x)} ${n2(y)})` : `translate(${n2(x)} ${n2(y)}) scale(${n2(scaleX)} 1)`;
+      this.els.push(`<text transform="${t}" font-family="${FONT}" font-weight="${w}" font-size="${n2(sizeMm)}" fill="${this.fill}">${esc2(s)}</text>`);
+      return this;
+    }
+    textOutline(x, y, s, font, sizeMm) {
+      const w = font === "bold" ? "bold" : "normal";
+      this.els.push(
+        `<text x="${n2(x)}" y="${n2(y)}" font-family="${FONT}" font-weight="${w}" font-size="${n2(sizeMm)}" fill="none" ${this.strokeAttrs()} stroke-linejoin="round">${esc2(s)}</text>`
+      );
+      return this;
+    }
+    /** Fertiges SVG; Ausschnitt in mm. */
+    toSvg(x, y, w, h) {
+      return `<svg xmlns="http://www.w3.org/2000/svg" width="${n2(w)}mm" height="${n2(h)}mm" viewBox="${n2(x)} ${n2(y)} ${n2(w)} ${n2(h)}"><rect x="${n2(x)}" y="${n2(y)}" width="${n2(w)}" height="${n2(h)}" fill="#fff"/>` + this.els.join("") + "</svg>";
+    }
+  };
+
   // src/ui/pdf.ts
   var PDF = {
     margin: 15,
@@ -2331,7 +2412,7 @@ ${xref}
     if (o.solutionPage) drawPage(doc.addPage(), p, o, cell, true);
     return doc.toBytes(o.title.trim() || "Kreuzwortr\xE4tsel");
   }
-  function drawPage(pg, p, o, cell, solution) {
+  function drawPage(pg, p, o, cell, solution, bare = false) {
     const a = printArea(p);
     const k = cell / CELL;
     const title = o.title.trim();
@@ -2339,7 +2420,7 @@ ${xref}
     const box = printBox(p);
     const bx = (A4.w - (box.x1 - box.x0) / CELL * cell) / 2;
     const ox = bx + (a.minC * CELL - box.x0) * k;
-    if (title || solution) {
+    if (!bare && (title || solution)) {
       const t = solution ? title ? `${title} \u2013 L\xF6sung` : "L\xF6sung" : title;
       const size = PDF.titleSize;
       pg.fillColor(0).text(ox, top + size * 0.75, t, "bold", size);
@@ -2441,6 +2522,57 @@ ${xref}
     if (p.mode === "rect") {
       pg.lineWidth(PDF.frameLine).strokeColor(0).rect(ox, oy, a.cols * cell, a.rows * cell, "stroke");
     }
+    return { x: X(box.x0), y: Y(box.y0), w: (box.x1 - box.x0) * k, h: (box.y1 - box.y0) * k };
+  }
+  var IMAGE = {
+    dpi: 300,
+    // Auflösung des PNG (bei der Feldgröße unten)
+    cellMm: 10,
+    // Feldgröße im Bild (bestimmt mit dpi die Pixelgröße)
+    margin: 1,
+    // weißer Rand ums Bild (mm)
+    maxPx: 8e3
+    // größte Kantenlänge, damit der Browser nicht streikt
+  };
+  function buildSvg(p, solution) {
+    const pg = new SvgPage();
+    const o = { title: "", puzzlePage: true, solutionPage: solution, cellMm: IMAGE.cellMm };
+    const r = drawPage(pg, p, o, IMAGE.cellMm, solution, true);
+    const m = IMAGE.margin;
+    const w = r.w + 2 * m;
+    const h = r.h + 2 * m;
+    return { svg: pg.toSvg(r.x - m, r.y - m, w, h), wMm: w, hMm: h };
+  }
+  function renderPng(p, solution) {
+    const { svg, wMm, hMm } = buildSvg(p, solution);
+    let scale = IMAGE.dpi / 25.4;
+    scale = Math.min(scale, IMAGE.maxPx / Math.max(wMm, hMm));
+    const W = Math.round(wMm * scale);
+    const H = Math.round(hMm * scale);
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => {
+        const c = document.createElement("canvas");
+        c.width = W;
+        c.height = H;
+        const g = c.getContext("2d");
+        g.fillStyle = "#fff";
+        g.fillRect(0, 0, W, H);
+        g.drawImage(img, 0, 0, W, H);
+        c.toBlob((b) => b ? resolve(b) : reject(new Error("PNG fehlgeschlagen")), "image/png");
+      };
+      img.onerror = () => reject(new Error("SVG konnte nicht gezeichnet werden"));
+      img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+    });
+  }
+  function downloadBlob(blob, filename) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2e3);
   }
   function drawBlock(pg, x, y, s, style) {
     pg.strokeColor(0).lineWidth(PDF.gridLine);
@@ -2846,14 +2978,14 @@ ${xref}
       ];
       const idx = buildIndex(this.p);
       const covered = (o) => {
-        let n2 = 0;
+        let n3 = 0;
         const c0 = Math.floor((o.x - this.view.tx) / size);
         const c1 = Math.floor((o.x + bw - this.view.tx) / size);
         const r0 = Math.floor((o.y - this.view.ty) / size);
         const r1 = Math.floor((o.y + bh - this.view.ty) / size);
-        for (let rr = r0; rr <= r1; rr++) for (let cc = c0; cc <= c1; cc++) if (idx.has(`${rr},${cc}`)) n2++;
-        if (o.x < 0 || o.y < 0 || o.x + bw > r.width || o.y + bh > r.height) n2 += 1e3;
-        return n2;
+        for (let rr = r0; rr <= r1; rr++) for (let cc = c0; cc <= c1; cc++) if (idx.has(`${rr},${cc}`)) n3++;
+        if (o.x < 0 || o.y < 0 || o.x + bw > r.width || o.y + bh > r.height) n3 += 1e3;
+        return n3;
       };
       void last;
       const best = options.reduce((a, b) => covered(b) < covered(a) ? b : a);
@@ -2943,9 +3075,9 @@ ${xref}
       q("undo").disabled = !this.history.canUndo;
       q("redo").disabled = !this.history.canRedo;
       q("delete").disabled = this.selIds.size === 0;
-      const n2 = this.p.words.length;
+      const n3 = this.p.words.length;
       const open = this.settings.validate ? this.p.words.filter((w) => wordIssues(this.p, w).length).length : 0;
-      this.el.stats.textContent = `${n2} ${n2 === 1 ? "Wort" : "W\xF6rter"}${this.settings.validate && open ? ` \xB7 ${open} mit Hinweisen` : ""} \xB7 Rahmen ${this.p.frame.cols} \xD7 ${this.p.frame.rows}`;
+      this.el.stats.textContent = `${n3} ${n3 === 1 ? "Wort" : "W\xF6rter"}${this.settings.validate && open ? ` \xB7 ${open} mit Hinweisen` : ""} \xB7 Rahmen ${this.p.frame.cols} \xD7 ${this.p.frame.rows}`;
     }
     /** Liegt der Punkt auf der Lösungszeile unter dem Rätsel? */
     solBelowHit(pt) {
@@ -2956,6 +3088,31 @@ ${xref}
       const x0 = Math.min(...xs, row.label ? row.label.x : Infinity);
       const y0 = row.boxes[0].y;
       return pt.x >= x0 && pt.x <= Math.max(...xs) + CELL && pt.y >= y0 && pt.y <= y0 + CELL;
+    }
+    closeMenus() {
+      document.querySelectorAll(".menu").forEach((m) => m.hidden = true);
+    }
+    fileBase() {
+      const t = (this.p.title ?? "").trim() || "Kreuzwortraetsel";
+      return t.replace(/[^\p{L}\p{N} ._-]+/gu, "").replace(/\s+/g, "-");
+    }
+    /** Rätsel/Lösung als PNG in die Zwischenablage; geht das nicht, wird das Bild heruntergeladen. */
+    async copyImage(solution) {
+      if (this.entry || this.clueOpen) this.finishEntry();
+      const what = solution ? "L\xF6sung" : "R\xE4tsel";
+      const png = renderPng(this.p, solution);
+      try {
+        if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") throw new Error("keine Zwischenablage");
+        await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+        this.flash(`${what} als Bild kopiert \u2013 z. B. in Word mit Strg + V einf\xFCgen`, 4500);
+      } catch {
+        try {
+          downloadBlob(await png, `${this.fileBase()}${solution ? "-loesung" : ""}.png`);
+          this.flash("Zwischenablage hier nicht verf\xFCgbar \u2013 das Bild wurde stattdessen heruntergeladen", 6e3);
+        } catch {
+          this.flash("Bild konnte nicht erstellt werden");
+        }
+      }
     }
     get fillMenu() {
       return document.getElementById("fill-menu");
@@ -3138,9 +3295,9 @@ ${xref}
         (r) => r.addEventListener("change", () => r.checked && this.setFill({ auto: r.value }))
       );
       document.addEventListener("pointerdown", (e) => {
-        for (const m of [this.el.helpersMenu, this.fillMenu]) {
+        document.querySelectorAll(".menu").forEach((m) => {
           if (!m.hidden && !m.parentElement.contains(e.target)) m.hidden = true;
-        }
+        });
       });
     }
     onPointerDown(e) {
@@ -3686,12 +3843,12 @@ ${xref}
     deleteSelection(msg = "Gel\xF6scht") {
       if (!this.selIds.size) return;
       this.history.record(this.p);
-      const n2 = this.selIds.size;
+      const n3 = this.selIds.size;
       this.p = without(this.p, this.selIds);
       this.selIds = /* @__PURE__ */ new Set();
       this.setSingle(null);
       this.cursor = null;
-      this.flash(`${msg}: ${n2} ${n2 === 1 ? "Wort" : "W\xF6rter"} (Strg + Z macht es r\xFCckg\xE4ngig)`);
+      this.flash(`${msg}: ${n3} ${n3 === 1 ? "Wort" : "W\xF6rter"} (Strg + Z macht es r\xFCckg\xE4ngig)`);
       this.changed();
     }
     copySelection() {
@@ -3831,16 +3988,16 @@ ${xref}
     /** Lösungsreihe im Rätsel: erste freie Stelle von unten suchen, sonst unter den Rahmen. */
     placeInlineRow() {
       const s = this.p.solution;
-      const n2 = Math.max(1, solutionLength(s));
+      const n3 = Math.max(1, solutionLength(s));
       const idx = buildIndex(this.p);
       const free = (r, c) => {
         const info = idx.get(`${r},${c}`);
         return !info || !info.clueWords.length && !info.letterWords.length;
       };
       for (let r = this.p.frame.rows - 1; r >= 0; r--) {
-        for (let c = 0; c + n2 < this.p.frame.cols; c++) {
+        for (let c = 0; c + n3 < this.p.frame.cols; c++) {
           let ok = true;
-          for (let i = 0; i <= n2 && ok; i++) ok = free(r, c + i);
+          for (let i = 0; i <= n3 && ok; i++) ok = free(r, c + i);
           if (ok) {
             s.inline = { r, c };
             return;
@@ -3925,8 +4082,8 @@ ${xref}
         box.innerHTML = this.clueSug.ready ? '<span class="clue-sugs-note">Keine Vorschl\xE4ge f\xFCr dieses Wort</span>' : '<span class="clue-sugs-note">Vorschl\xE4ge werden geladen \u2026</span>';
         return;
       }
-      const esc2 = (t) => t.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
-      box.innerHTML = list.map((s) => `<button tabindex="-1" class="sug-${s.kind}" data-text="${esc2(s.text)}" title="${s.kind === "own" ? "fr\xFCher von dir verwendet" : s.kind === "cat" ? "Kategorie" : "Synonym (OpenThesaurus)"}">${s.kind === "own" ? "\u2605 " : ""}${esc2(s.text)}</button>`).join("");
+      const esc3 = (t) => t.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+      box.innerHTML = list.map((s) => `<button tabindex="-1" class="sug-${s.kind}" data-text="${esc3(s.text)}" title="${s.kind === "own" ? "fr\xFCher von dir verwendet" : s.kind === "cat" ? "Kategorie" : "Synonym (OpenThesaurus)"}">${s.kind === "own" ? "\u2605 " : ""}${esc3(s.text)}</button>`).join("");
     }
     updateClueHint(w) {
       const fit = fitClue(w.text, isSplit(this.p, w));
@@ -4010,17 +4167,17 @@ ${xref}
      */
     autoClue() {
       if (this.p.mode !== "rect" || !this.settings.autoClue) return 0;
-      let n2 = 0;
+      let n3 = 0;
       for (let guard = 0; guard < 50; guard++) {
         const run = openRuns(this.p).find((r) => isClosed(this.p, r) && clueOptions(this.p, r).length === 1);
         if (!run) break;
         const o = clueOptions(this.p, run)[0];
         this.p.words.push({ id: uid(), clue: o.clue, start: o.start, dir: o.dir, length: o.length, text: "" });
         growFrame(this.p);
-        n2++;
+        n3++;
       }
-      if (n2) this.flash(`${n2} ${n2 === 1 ? "Fragek\xE4stchen" : "Fragek\xE4stchen"} automatisch gesetzt \u2013 Frage fehlt noch`);
-      return n2;
+      if (n3) this.flash(`${n3} ${n3 === 1 ? "Fragek\xE4stchen" : "Fragek\xE4stchen"} automatisch gesetzt \u2013 Frage fehlt noch`);
+      return n3;
     }
     /** Feld überspringen (Leertaste/Tab) bzw. zurück (Shift+Tab). */
     skip(step) {
@@ -4104,20 +4261,20 @@ ${xref}
     }
     moveCursor(dr, dc) {
       if (!this.cursor) return;
-      const n2 = { r: this.cursor.r + dr, c: this.cursor.c + dc };
-      const ws = buildIndex(this.p).get(posKey(n2))?.letterWords ?? [];
+      const n3 = { r: this.cursor.r + dr, c: this.cursor.c + dc };
+      const ws = buildIndex(this.p).get(posKey(n3))?.letterWords ?? [];
       if (!ws.length) return;
       const axis = dc !== 0 ? "across" : "down";
       const cur = findWord(this.p, this.selWordId);
       if (this.entry?.isNew && cur && ws.some((x) => x.id === cur.id)) {
-        this.cursor = n2;
+        this.cursor = n3;
         this.render();
         return;
       }
       const w = ws.find((x) => x.dir === axis) ?? ws.find((x) => cur && x.id === cur.id) ?? ws[0];
       if (this.entry) this.finishEntry();
       this.setSingle(w.id);
-      this.cursor = n2;
+      this.cursor = n3;
       this.render();
       this.panel.reveal(w.id);
     }
@@ -4313,6 +4470,25 @@ ${xref}
           this.fillMenu.hidden = !this.fillMenu.hidden;
           this.el.helpersMenu.hidden = true;
           break;
+        case "imgmenu": {
+          const m = document.getElementById("img-menu");
+          m.hidden = !m.hidden;
+          break;
+        }
+        case "copy-puzzle":
+        case "copy-solution":
+          this.closeMenus();
+          void this.copyImage(a === "copy-solution");
+          break;
+        case "svg-puzzle":
+        case "svg-solution": {
+          this.closeMenus();
+          if (this.entry || this.clueOpen) this.finishEntry();
+          const sol = a === "svg-solution";
+          const { svg } = buildSvg(this.p, sol);
+          downloadBlob(new Blob([svg], { type: "image/svg+xml" }), `${this.fileBase()}${sol ? "-loesung" : ""}.svg`);
+          break;
+        }
         case "frame":
           this.openSizeDialog("frame");
           break;
@@ -4436,10 +4612,10 @@ ${xref}
       } catch {
       }
       const answerFirst = () => d.querySelector('input[name="gen-order"]:checked').value === "answer";
-      const esc2 = (t) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+      const esc3 = (t) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;");
       const update = () => {
         const { items, errors } = parseList(ta.value, answerFirst());
-        prev.innerHTML = items.map((it) => `<div><b>${esc2(normalizeInput(it.answer))}</b><span>${esc2(it.clue)}</span></div>`).join("") + errors.map((n2) => `<div class="err">Zeile ${n2}: nicht erkannt (Antwort = Frage)</div>`).join("");
+        prev.innerHTML = items.map((it) => `<div><b>${esc3(normalizeInput(it.answer))}</b><span>${esc3(it.clue)}</span></div>`).join("") + errors.map((n3) => `<div class="err">Zeile ${n3}: nicht erkannt (Antwort = Frage)</div>`).join("");
         info.textContent = items.length ? `${items.length} ${items.length === 1 ? "Wort" : "W\xF6rter"} \u2013 das aktuelle R\xE4tsel wird ersetzt (R\xFCckg\xE4ngig m\xF6glich). Nochmal erzeugen ergibt eine andere Anordnung.` : "";
         ok.disabled = items.length < 2;
         ok.textContent = this.genUsed ? "Neu erzeugen" : "R\xE4tsel erzeugen";

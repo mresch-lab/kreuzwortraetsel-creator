@@ -321,3 +321,6 @@ dialog.wide { width: 560px; }
 /* Schmälere Bildschirme: erst den Namen, dann die Beschriftungen ausblenden (Symbole + Tooltip bleiben) */
 @media (max-width: 1660px) { .brand-name { display: none; } }
 @media (max-width: 1480px) { .tool > span { display: none; } .tool { padding-left: 8px; padding-right: 8px; } }
+
+/* Menüpunkte als Knöpfe (Bild-Menü) */
+.menu-btn { width: 100%; border: none; background: none; text-align: left; font: inherit; color: inherit; }

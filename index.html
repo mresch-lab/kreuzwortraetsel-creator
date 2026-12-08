@@ -44,6 +44,21 @@
         <svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M8.5 13h7M8.5 16.5h5"/></svg>
         <span>PDF</span>
       </button>
+      <div class="menu-wrap">
+        <button class="tool" data-action="imgmenu" title="Rätsel oder Lösung als Bild kopieren (z. B. für Word)">
+          <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.6"/><path d="m21 16-5-5-8 8"/></svg>
+          <span>Bild</span>
+          <svg class="caret" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg>
+        </button>
+        <div id="img-menu" class="menu" hidden>
+          <div class="menu-sep first">In die Zwischenablage (PNG, 300 dpi)</div>
+          <button class="menu-item menu-btn" data-action="copy-puzzle"><span><b>Rätsel kopieren</b><small>leer – dann z. B. in Word mit Strg + V einfügen</small></span></button>
+          <button class="menu-item menu-btn" data-action="copy-solution"><span><b>Lösung kopieren</b><small>ausgefüllt</small></span></button>
+          <div class="menu-sep">Als Datei (SVG, beliebig skalierbar)</div>
+          <button class="menu-item menu-btn" data-action="svg-puzzle"><span><b>Rätsel speichern</b><small>Word: Einfügen → Bilder → Datei wählen</small></span></button>
+          <button class="menu-item menu-btn" data-action="svg-solution"><span><b>Lösung speichern</b></span></button>
+        </div>
+      </div>
     </div>
 
     <div class="tool-group">

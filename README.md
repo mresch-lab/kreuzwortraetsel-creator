@@ -32,6 +32,7 @@ Das fertig gebaute Programm liegt in `dist/app.js` und ist im Repo enthalten.
 | Wortvorschläge | Erscheinen beim Eintippen; Klick oder Taste 1–9 übernimmt |
 | Lösungswort | Reiter „Lösungswort“: Alt + Klick oder „Felder wählen“ |
 | Leeres Feld sperren | Doppelklick auf ein leeres Feld (nochmal = freigeben); Menü „Leerfelder“: schraffiert/schwarz/grau, Lücken automatisch füllen |
+| Als Bild | Knopf „Bild“: Rätsel oder Lösung als PNG (300 dpi) in die Zwischenablage, oder als SVG-Datei |
 | Generator | Knopf „Generator“: Liste „Antwort = Frage“ → fertiges freies Rätsel |
 | PDF | Knopf „PDF“: Rätsel und Lösung als A4-PDF |
 | Rückgängig | Strg + Z / Strg + Y |

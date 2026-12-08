@@ -52,7 +52,7 @@ import { SuggestBar, type SuggestState } from './suggest';
 import { SolutionPanel } from './solutionPanel';
 import { ClueSuggestions } from './clueSuggest';
 import { generate, parseList } from '../core/generator';
-import { autoCellMm, buildPdf, downloadPdf, maxFitMm, printArea } from './pdf';
+import { autoCellMm, buildPdf, buildSvg, downloadBlob, downloadPdf, maxFitMm, printArea, renderPng } from './pdf';
 import type { Entry as DictEntry } from '../core/dictionary';
 import { downloadPuzzle, loadPuzzle, loadSettings, readPuzzleFile, savePuzzle, saveSettings, type Settings } from './storage';
 
@@ -487,6 +487,35 @@ export class Editor implements PanelHost {
     return pt.x >= x0 && pt.x <= Math.max(...xs) + CELL && pt.y >= y0 && pt.y <= y0 + CELL;
   }
 
+  private closeMenus(): void {
+    document.querySelectorAll<HTMLElement>('.menu').forEach((m) => (m.hidden = true));
+  }
+
+  private fileBase(): string {
+    const t = (this.p.title ?? '').trim() || 'Kreuzwortraetsel';
+    return t.replace(/[^\p{L}\p{N} ._-]+/gu, '').replace(/\s+/g, '-');
+  }
+
+  /** Rätsel/Lösung als PNG in die Zwischenablage; geht das nicht, wird das Bild heruntergeladen. */
+  private async copyImage(solution: boolean): Promise<void> {
+    if (this.entry || this.clueOpen) this.finishEntry();
+    const what = solution ? 'Lösung' : 'Rätsel';
+    const png = renderPng(this.p, solution);
+    try {
+      if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') throw new Error('keine Zwischenablage');
+      // Promise direkt übergeben, damit der Klick als Nutzeraktion gilt
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+      this.flash(`${what} als Bild kopiert – z. B. in Word mit Strg + V einfügen`, 4500);
+    } catch {
+      try {
+        downloadBlob(await png, `${this.fileBase()}${solution ? '-loesung' : ''}.png`);
+        this.flash('Zwischenablage hier nicht verfügbar – das Bild wurde stattdessen heruntergeladen', 6000);
+      } catch {
+        this.flash('Bild konnte nicht erstellt werden');
+      }
+    }
+  }
+
   private get fillMenu(): HTMLElement {
     return document.getElementById('fill-menu')!;
   }
@@ -691,9 +720,9 @@ export class Editor implements PanelHost {
       r.addEventListener('change', () => r.checked && this.setFill({ auto: r.value as FillMode })),
     );
     document.addEventListener('pointerdown', (e) => {
-      for (const m of [this.el.helpersMenu, this.fillMenu]) {
+      document.querySelectorAll<HTMLElement>('.menu').forEach((m) => {
         if (!m.hidden && !m.parentElement!.contains(e.target as Node)) m.hidden = true;
-      }
+      });
     });
   }
 
@@ -1916,6 +1945,25 @@ export class Editor implements PanelHost {
         this.fillMenu.hidden = !this.fillMenu.hidden;
         this.el.helpersMenu.hidden = true;
         break;
+      case 'imgmenu': {
+        const m = document.getElementById('img-menu')!;
+        m.hidden = !m.hidden;
+        break;
+      }
+      case 'copy-puzzle':
+      case 'copy-solution':
+        this.closeMenus();
+        void this.copyImage(a === 'copy-solution');
+        break;
+      case 'svg-puzzle':
+      case 'svg-solution': {
+        this.closeMenus();
+        if (this.entry || this.clueOpen) this.finishEntry();
+        const sol = a === 'svg-solution';
+        const { svg } = buildSvg(this.p, sol);
+        downloadBlob(new Blob([svg], { type: 'image/svg+xml' }), `${this.fileBase()}${sol ? '-loesung' : ''}.svg`);
+        break;
+      }
       case 'frame':
         this.openSizeDialog('frame');
         break;

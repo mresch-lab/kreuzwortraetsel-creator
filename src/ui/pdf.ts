@@ -5,6 +5,10 @@ import { buildIndex, isStraight, startPos, wordsAtClue, type BlockStyle, type Pu
 import { darkEdges, filledCells, fillOf, puzzleArea } from '../core/fill';
 import { plainText } from '../core/textfit';
 import { A4, PdfDocument, type PdfPage } from '../core/pdfwriter';
+import { SvgPage } from '../core/svgwriter';
+
+/** Zeichenfläche: PDF-Seite oder SVG (gleiche Schnittstelle) */
+type Page = PdfPage | SvgPage;
 import { CELL, SOL, clueTextBox, fitClueWith, solNumBox, solRowBox, type SolRow } from './layout';
 import { DARK_GAP, solutionRowFor } from './render';
 
@@ -96,7 +100,8 @@ export function buildPdf(p: Puzzle, o: PdfOptions): Uint8Array {
   return doc.toBytes(o.title.trim() || 'Kreuzworträtsel');
 }
 
-function drawPage(pg: PdfPage, p: Puzzle, o: PdfOptions, cell: number, solution: boolean): void {
+/** Zeichnet Rätsel- bzw. Lösungsseite; bare = ohne Titel (für Bild-Export). Gibt die Rätselfläche in mm zurück. */
+function drawPage(pg: Page, p: Puzzle, o: PdfOptions, cell: number, solution: boolean, bare = false): { x: number; y: number; w: number; h: number } {
   const a = printArea(p);
   const k = cell / CELL; // mm pro Zeichen-Einheit
   const title = o.title.trim();
@@ -105,7 +110,7 @@ function drawPage(pg: PdfPage, p: Puzzle, o: PdfOptions, cell: number, solution:
   // ganze Fläche (inkl. Lösungszeile) waagrecht zentrieren
   const bx = (A4.w - ((box.x1 - box.x0) / CELL) * cell) / 2;
   const ox = bx + (a.minC * CELL - box.x0) * k; // linke Kante des Rätsels
-  if (title || solution) {
+  if (!bare && (title || solution)) {
     // Titel bündig mit dem linken Rand des Rätsels
     const t = solution ? (title ? `${title} – Lösung` : 'Lösung') : title;
     const size = PDF.titleSize;
@@ -226,10 +231,65 @@ function drawPage(pg: PdfPage, p: Puzzle, o: PdfOptions, cell: number, solution:
   if (p.mode === 'rect') {
     pg.lineWidth(PDF.frameLine).strokeColor(0).rect(ox, oy, a.cols * cell, a.rows * cell, 'stroke');
   }
+  return { x: X(box.x0), y: Y(box.y0), w: (box.x1 - box.x0) * k, h: (box.y1 - box.y0) * k };
+}
+
+// ---- Bild-Export (PNG in die Zwischenablage, SVG als Datei) ----
+export const IMAGE = {
+  dpi: 300, // Auflösung des PNG (bei der Feldgröße unten)
+  cellMm: 10, // Feldgröße im Bild (bestimmt mit dpi die Pixelgröße)
+  margin: 1, // weißer Rand ums Bild (mm)
+  maxPx: 8000, // größte Kantenlänge, damit der Browser nicht streikt
+};
+
+/** Rätsel (leer) oder Lösung (ausgefüllt) als SVG – Größe in mm, ohne Titel. */
+export function buildSvg(p: Puzzle, solution: boolean): { svg: string; wMm: number; hMm: number } {
+  const pg = new SvgPage();
+  const o: PdfOptions = { title: '', puzzlePage: true, solutionPage: solution, cellMm: IMAGE.cellMm };
+  const r = drawPage(pg, p, o, IMAGE.cellMm, solution, true);
+  const m = IMAGE.margin;
+  const w = r.w + 2 * m;
+  const h = r.h + 2 * m;
+  return { svg: pg.toSvg(r.x - m, r.y - m, w, h), wMm: w, hMm: h };
+}
+
+/** SVG → hochauflösendes PNG. */
+export function renderPng(p: Puzzle, solution: boolean): Promise<Blob> {
+  const { svg, wMm, hMm } = buildSvg(p, solution);
+  let scale = IMAGE.dpi / 25.4; // Pixel pro mm
+  scale = Math.min(scale, IMAGE.maxPx / Math.max(wMm, hMm));
+  const W = Math.round(wMm * scale);
+  const H = Math.round(hMm * scale);
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement('canvas');
+      c.width = W;
+      c.height = H;
+      const g = c.getContext('2d')!;
+      g.fillStyle = '#fff';
+      g.fillRect(0, 0, W, H);
+      g.drawImage(img, 0, 0, W, H);
+      c.toBlob((b) => (b ? resolve(b) : reject(new Error('PNG fehlgeschlagen'))), 'image/png');
+    };
+    img.onerror = () => reject(new Error('SVG konnte nicht gezeichnet werden'));
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+  });
+}
+
+/** Datei herunterladen (Fallback bzw. SVG). */
+export function downloadBlob(blob: Blob, filename: string): void {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 
 /** Ein Sperrfeld: schraffiert (/), schwarz oder grau. */
-function drawBlock(pg: PdfPage, x: number, y: number, s: number, style: BlockStyle): void {
+function drawBlock(pg: Page, x: number, y: number, s: number, style: BlockStyle): void {
   pg.strokeColor(0).lineWidth(PDF.gridLine);
   if (style === 'black') return void pg.fillColor(0).rect(x, y, s, s, 'both');
   if (style === 'gray') return void pg.fillColor(PDF.blockGray).rect(x, y, s, s, 'both');
@@ -245,7 +305,7 @@ function drawBlock(pg: PdfPage, x: number, y: number, s: number, style: BlockSty
 
 /** Lösungszeile: unter dem Rätsel oder im Rätsel. */
 function drawSolutionRow(
-  pg: PdfPage,
+  pg: Page,
   p: Puzzle,
   a: Area,
   X: (v: number) => number,
@@ -290,7 +350,7 @@ function drawSolutionRow(
 }
 
 /** Gleiche Geometrie wie am Bildschirm (render.ts), nur in mm. */
-function drawArrow(pg: PdfPage, w: Word, half: number, X: (v: number) => number, Y: (v: number) => number): void {
+function drawArrow(pg: Page, w: Word, half: number, X: (v: number) => number, Y: (v: number) => number): void {
   const s = startPos(w);
   const x = s.c * CELL;
   const y = s.r * CELL;

@@ -199,6 +199,13 @@ schmale **weiße Trennlinie** wie im Druck – im Editor und im PDF.
 
 Nicht durch kräftiges Einfärben, **niemals rot**. Rahmen oder dezente Hinterlegung.
 
+### Bild-Export
+
+Knopf **„Bild“**: Rätsel (leer) oder Lösung (ausgefüllt) als **PNG mit 300 dpi** (Feld = 10 mm) direkt in die
+Zwischenablage – zum Einfügen in Word & Co. Ohne Titel, mit Lösungszeile. Klappt die Zwischenablage nicht,
+wird das PNG heruntergeladen. Zusätzlich **SVG-Datei** (verlustfrei skalierbar). Gezeichnet wird mit derselben
+Routine wie das PDF (SvgPage hat dieselbe Schnittstelle wie PdfPage).
+
 ## Später geplant
 
 - **Wort platzieren**: Wort eintippen, mögliche Positionen werden angezeigt (nur Stellen, die bestehende
