@@ -3,6 +3,8 @@
 Browserbasierter Editor für Schwedenrätsel. Man zieht Wörter mit der Maus auf, tippt Frage und Lösung ein
 und behält dabei die volle Kontrolle über das Layout.
 
+**Online:** https://raetsel.michaelres.ch (GitHub Pages, direkt aus `main`; `CNAME` legt die Adresse fest)
+
 Alle Entscheidungen und Pläne stehen in [KONZEPT.md](KONZEPT.md).
 
 ## Starten
