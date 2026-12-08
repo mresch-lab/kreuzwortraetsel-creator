@@ -41,6 +41,8 @@ export interface Solution {
   target?: string;
   /** below = eigene Zeile unter dem Rätsel, inline = Reihe im Rätsel, none = nicht anzeigen */
   display: 'below' | 'inline' | 'none';
+  /** below: Verschiebung gegenüber dem Standardplatz (rechtsbündig unter dem Rätsel), Zeichen-Einheiten */
+  offset?: { x: number; y: number };
   /** inline: Feld der Beschriftung, die Kästchen folgen rechts daneben */
   inline?: Pos;
   /** Beschriftung, z. B. „Lösungswort:“ oder „Wappen von …“ */

@@ -20,9 +20,9 @@ import {
 } from '../core/model';
 import { plainText } from '../core/textfit';
 import type { Run } from '../core/analysis';
-import { filledCells, fillOf } from '../core/fill';
+import { filledCells, fillOf, puzzleArea } from '../core/fill';
 import type { Conflict } from '../core/group';
-import { CELL, CLUE_FONT, CLUE_WEIGHT, LETTER_FONT, SOL, clueTextBox, fitClue, solArcPoints, solutionRowLayout, wordIssues } from './layout';
+import { CELL, CLUE_FONT, CLUE_WEIGHT, LETTER_FONT, SOL, clueTextBox, fitClue, solutionRowLayout, wordIssues, type SolRow } from './layout';
 
 // ---- Farben (bewusst kein Rot) ----
 const COLOR = {
@@ -187,7 +187,7 @@ export function renderWorld(inp: RenderInput): string {
   }
 
   // Lösungsfelder: Kreis mit Lücke rechts unten, Nummer in der Lücke
-  if (sol) sol.cells.forEach((c, i) => out.push(solutionMark(c.c * CELL, c.r * CELL, i + 1)));
+  if (sol) sol.cells.forEach((c, i) => out.push(solutionMark(c.c * CELL, c.r * CELL, i + 1, sol.color ?? '#ffffff')));
   for (const c of inp.solCandidates) {
     out.push(`<circle cx="${c.c * CELL + SOL.cx}" cy="${c.r * CELL + SOL.cy}" r="${SOL.r}" fill="none" stroke="${COLOR.accent}" stroke-width="2" stroke-dasharray="4 3"/>`);
   }
@@ -259,21 +259,23 @@ export function renderWorld(inp: RenderInput): string {
   return out.join('');
 }
 
-export function solutionMark(x: number, y: number, n: number): string {
-  const { start, end } = solArcPoints(x, y);
+/** Kreis um den Buchstaben, Nummer rechts unten; der Rand der Zahl (Hintergrundfarbe) überdeckt den Kreis. */
+export function solutionMark(x: number, y: number, n: number, bg: string): string {
   return (
-    `<path d="M ${start[0]} ${start[1]} A ${SOL.r} ${SOL.r} 0 1 1 ${end[0]} ${end[1]}" fill="none" stroke="${COLOR.ink}" stroke-width="${SOL.stroke}" pointer-events="none"/>` +
-    `<text x="${x + SOL.numX}" y="${y + SOL.numY}" font-family="${esc(LETTER_FONT)}" font-size="${SOL.numSize}" font-weight="700" text-anchor="middle" fill="${COLOR.ink}" pointer-events="none">${n}</text>`
+    `<circle cx="${x + SOL.cx}" cy="${y + SOL.cy}" r="${SOL.r}" fill="none" stroke="${COLOR.ink}" stroke-width="${SOL.stroke}" pointer-events="none"/>` +
+    `<text x="${x + SOL.numRight}" y="${y + SOL.numY}" font-family="${esc(LETTER_FONT)}" font-size="${SOL.numSize}" font-weight="700" text-anchor="end" fill="${COLOR.ink}" stroke="${bg}" stroke-width="${SOL.numHalo}" stroke-linejoin="round" paint-order="stroke" pointer-events="none">${n}</text>`
   );
+}
+
+/** Lösungszeile mit aktueller Lage (unter dem Rätsel: rechtsbündig, ggf. verschoben). */
+export function solutionRowFor(p: Puzzle): SolRow | null {
+  const a = puzzleArea(p) ?? { minR: 0, minC: 0, maxR: p.frame.rows - 1, maxC: p.frame.cols - 1 };
+  return solutionRowLayout(p, (a.maxC + 1) * CELL, (a.maxR + 1) * CELL);
 }
 
 /** Lösungszeile: im Rätsel oder unter dem Rätsel. */
 function renderSolutionRow(p: Puzzle): string {
-  const b = wordBounds(p);
-  const rectMode = p.mode === 'rect' || !b;
-  const left = rectMode ? 0 : b!.minC * CELL;
-  const bottom = rectMode ? p.frame.rows * CELL : (b!.maxR + 1) * CELL;
-  const row = solutionRowLayout(p, left, bottom);
+  const row = solutionRowFor(p);
   if (!row) return '';
   const color = p.solution?.color ?? null;
   const out: string[] = ['<g class="sol-row">'];

@@ -46,7 +46,7 @@ import { autoFilled, explicitBlocked, fillOf, pruneBlocked, toggleBlocked } from
 import { clueOptions, extendRunShape, forcedClueCells, frameStats, isClosed, openRuns, type ForcedCell, type FrameStats, type Run } from '../core/analysis';
 import { collectLetters, isClip, makeClip, placeGroup, without, type Clip, type GroupResult } from '../core/group';
 import { CELL, fitClue, isSplit, loadHyphenation, wordIssues } from './layout';
-import { LOCK_POS, frameHandles, gridPatternDefs, handlePos, renderWorld, type FrameBox, type FrameEdge, type Preview, type Proposal } from './render';
+import { LOCK_POS, solutionRowFor, frameHandles, gridPatternDefs, handlePos, renderWorld, type FrameBox, type FrameEdge, type Preview, type Proposal } from './render';
 import { Panel, type PanelHost } from './panel';
 import { SuggestBar, type SuggestState } from './suggest';
 import { SolutionPanel } from './solutionPanel';
@@ -107,7 +107,8 @@ type Drag =
   | { kind: 'pan'; x: number; y: number; tx: number; ty: number }
   | { kind: 'length'; wordId: string; shape: WordShape | null; result: PlacementResult | null; merge?: MergeResult }
   | { kind: 'frame'; edge: FrameEdge; frame: FrameBox }
-  | { kind: 'solrow'; start: Pos; orig: Pos; ok: boolean; bad: Pos[] };
+  | { kind: 'solrow'; start: Pos; orig: Pos; ok: boolean; bad: Pos[] }
+  | { kind: 'solbelow'; a: { x: number; y: number }; orig: { x: number; y: number }; moved: boolean };
 
 /** Boolesche Einstellungen, die per Schalter (data-setting) geändert werden. */
 type BoolSetting = 'validate' | 'progress' | 'openRuns' | 'autoClue' | 'forced';
@@ -475,6 +476,17 @@ export class Editor implements PanelHost {
     this.el.stats.textContent = `${n} ${n === 1 ? 'Wort' : 'Wörter'}${this.settings.validate && open ? ` · ${open} mit Hinweisen` : ''} · Rahmen ${this.p.frame.cols} × ${this.p.frame.rows}`;
   }
 
+  /** Liegt der Punkt auf der Lösungszeile unter dem Rätsel? */
+  private solBelowHit(pt: { x: number; y: number }): boolean {
+    if (this.p.solution?.display !== 'below') return false;
+    const row = solutionRowFor(this.p);
+    if (!row || !row.boxes.length) return false;
+    const xs = row.boxes.map((b) => b.x);
+    const x0 = Math.min(...xs, row.label ? row.label.x : Infinity);
+    const y0 = row.boxes[0].y;
+    return pt.x >= x0 && pt.x <= Math.max(...xs) + CELL && pt.y >= y0 && pt.y <= y0 + CELL;
+  }
+
   private get fillMenu(): HTMLElement {
     return document.getElementById('fill-menu')!;
   }
@@ -734,6 +746,26 @@ export class Editor implements PanelHost {
       }
     }
 
+    // Lösungszeile unter dem Rätsel: ziehen = verschieben, Doppelklick = Standardplatz
+    if (!this.entry && this.solBelowHit(wpt)) {
+      const s = this.p.solution!;
+      const now = performance.now();
+      if (this.lastClick?.id === 'solbelow' && now - this.lastClick.t < 450) {
+        this.lastClick = null;
+        if (s.offset) {
+          this.history.record(this.p);
+          delete s.offset;
+          this.flash('Lösungszeile wieder rechtsbündig unter dem Rätsel');
+          this.changed();
+        }
+        return;
+      }
+      this.lastClick = { id: 'solbelow', t: now };
+      this.drag = { kind: 'solbelow', a: wpt, orig: { ...(s.offset ?? { x: 0, y: 0 }) }, moved: false };
+      svg.setPointerCapture(e.pointerId);
+      return;
+    }
+
     const cell = this.toCell(e.clientX, e.clientY);
     const half = (wpt.y - cell.r * CELL < CELL / 2 ? 0 : 1) as 0 | 1;
 
@@ -823,6 +855,21 @@ export class Editor implements PanelHost {
       d.b = this.toWorld(e.clientX, e.clientY);
       d.ids = this.wordsInRect(d.a, d.b);
       this.render();
+      return;
+    }
+    if (d.kind === 'solbelow') {
+      const w = this.toWorld(e.clientX, e.clientY);
+      // waagrecht in ganzen Feldern (bleibt am Raster), senkrecht in Viertelfeldern
+      const x = d.orig.x + Math.round((w.x - d.a.x) / CELL) * CELL;
+      const y = d.orig.y + Math.round((w.y - d.a.y) / (CELL / 4)) * (CELL / 4);
+      const s = this.p.solution!;
+      const cur = s.offset ?? { x: 0, y: 0 };
+      if (cur.x !== x || cur.y !== y) {
+        s.offset = { x, y };
+        d.moved = true;
+        this.showHint('Loslassen, um die Lösungszeile hier abzulegen · Doppelklick: zurück an den Standardplatz', true);
+        this.render();
+      }
       return;
     }
     if (d.kind === 'solrow') {
@@ -960,6 +1007,19 @@ export class Editor implements PanelHost {
       if (this.selIds.size) this.showHint(SELECT_HINT);
       this.render();
       this.panel.reveal(this.selWordId);
+      return;
+    }
+    if (d.kind === 'solbelow') {
+      const s = this.p.solution!;
+      const target = s.offset;
+      s.offset = d.orig.x || d.orig.y ? d.orig : undefined;
+      if (d.moved && target && (target.x !== d.orig.x || target.y !== d.orig.y)) {
+        this.history.record(this.p);
+        if (target.x || target.y) s.offset = target;
+        else delete s.offset;
+        this.changed();
+      } else this.render();
+      this.showHint();
       return;
     }
     if (d.kind === 'solrow') {
@@ -1101,6 +1161,12 @@ export class Editor implements PanelHost {
         cv.dataset.hover = edge === 'right' || edge === 'left' ? 'resize-x' : edge === 'bottom' || edge === 'top' ? 'resize-y' : 'resize-xy';
         return;
       }
+    }
+    if (!this.entry && this.solBelowHit(this.toWorld(e.clientX, e.clientY))) {
+      cv.dataset.hover = 'move';
+      this.showHint('Ziehen: Lösungszeile verschieben · Doppelklick: zurück rechtsbündig unter das Rätsel');
+      this.forcedHover = true;
+      return;
     }
     if (sel && !this.entry) {
       const wpt = this.toWorld(e.clientX, e.clientY);

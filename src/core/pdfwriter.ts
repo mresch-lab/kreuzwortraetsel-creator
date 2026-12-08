@@ -72,6 +72,19 @@ export class PdfPage {
     return this;
   }
 
+  strokeHex(hex: string): this {
+    const v = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+    this.ops.push(`${v.map(n).join(' ')} RG`);
+    return this;
+  }
+
+  /** Nur die Umrisslinie des Textes (für den weißen Rand um Zahlen); Strichstärke vorher mit lineWidth. */
+  textOutline(x: number, y: number, s: string, font: FontName, sizeMm: number): this {
+    const f = font === 'bold' ? 'F1' : 'F2';
+    this.ops.push(`q 1 j 1 J BT /${f} ${n(sizeMm * MM)} Tf 1 Tr ${this.x(x)} ${this.y(y)} Td (${encodeText(s)}) Tj ET Q`);
+    return this;
+  }
+
   strokeColor(gray: number): this {
     this.ops.push(`${n(gray)} G`);
     return this;

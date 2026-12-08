@@ -912,21 +912,25 @@
     return out;
   }
   var SOL = {
+    // Kreis um den Buchstaben (Feld = 40 Einheiten)
     cx: 20,
-    cy: 19.5,
-    r: 16,
-    /** Lücke im Kreis zwischen diesen Winkeln (Grad, 0 = rechts, im Uhrzeigersinn) */
-    gapFrom: 14,
-    gapTo: 76,
+    cy: 20,
+    r: 17.5,
     stroke: 1.4,
-    numX: 32.2,
-    numY: 36.6,
+    // Nummer ganz rechts unten; ihr Rand in Hintergrundfarbe überdeckt den Kreis
+    numRight: 37.8,
+    // rechte Kante der Zahl
+    numY: 37.8,
     // Grundlinie der Zahl
-    numSize: 10.5,
+    numSize: 11.5,
+    numHalo: 3,
+    // Breite des Randes um die Zahl
+    /** Abstand Rätsel → Lösungszeile darunter */
+    belowGap: 10,
     /** Nummer in den Kästchen der Lösungszeile (links oben) */
     boxNumX: 3.5,
     boxNumY: 11,
-    boxNumSize: 9.5,
+    boxNumSize: 10.5,
     /** Breite der Beschriftung vor der Lösungszeile unter dem Rätsel */
     labelWidth: 120
   };
@@ -938,14 +942,13 @@
     { name: "Gr\xFCn", value: "#a8d98a" },
     { name: "Grau", value: "#c9ced6" }
   ];
-  function solArcPoints(x, y) {
-    const pt = (deg) => {
-      const a = deg * Math.PI / 180;
-      return [x + SOL.cx + SOL.r * Math.cos(a), y + SOL.cy + SOL.r * Math.sin(a)];
-    };
-    return { start: pt(SOL.gapTo), end: pt(SOL.gapFrom + 360) };
+  function solRowBox(row) {
+    const xs = row.boxes.map((b) => b.x);
+    const x0 = Math.min(...xs, row.label ? row.label.x : Infinity);
+    const y0 = row.boxes[0].y;
+    return { x0, y0, x1: Math.max(...xs) + CELL, y1: y0 + CELL };
   }
-  function solutionRowLayout(p, left, bottom) {
+  function solutionRowLayout(p, right, bottom) {
     const s = p.solution;
     if (!s || s.display === "none") return null;
     const n2 = solutionLength(s);
@@ -961,18 +964,20 @@
     });
     if (s.display === "inline") {
       if (!s.inline) return null;
-      const x0 = s.inline.c * CELL;
+      const x02 = s.inline.c * CELL;
       const y02 = s.inline.r * CELL;
       return {
-        label: { x: x0, y: y02, w: CELL, h: CELL, text: s.label, inline: true },
-        boxes: Array.from({ length: n2 }, (_, i) => mk(x0 + (i + 1) * CELL, y02, i))
+        label: { x: x02, y: y02, w: CELL, h: CELL, text: s.label, inline: true },
+        boxes: Array.from({ length: n2 }, (_, i) => mk(x02 + (i + 1) * CELL, y02, i))
       };
     }
-    const y0 = bottom + CELL * 0.6;
     const lw = s.label.trim() ? SOL.labelWidth : 0;
+    const off = s.offset ?? { x: 0, y: 0 };
+    const y0 = bottom + SOL.belowGap + off.y;
+    const x0 = right - n2 * CELL + off.x;
     return {
-      label: lw ? { x: left, y: y0, w: lw, h: CELL, text: s.label, inline: false } : null,
-      boxes: Array.from({ length: n2 }, (_, i) => mk(left + lw + i * CELL, y0, i))
+      label: lw ? { x: x0 - lw, y: y0, w: lw, h: CELL, text: s.label, inline: false } : null,
+      boxes: Array.from({ length: n2 }, (_, i) => mk(x0 + i * CELL, y0, i))
     };
   }
   function loadHyphenation(onReady) {
@@ -1066,7 +1071,7 @@
         `<text x="${c * CELL + CELL / 2}" y="${r * CELL + CELL / 2 + LETTER_BASELINE}" class="letter" font-family="${esc(LETTER_FONT)}" font-size="${LETTER_SIZE}" font-weight="600" text-anchor="middle" fill="${COLOR.letter}">${esc(ch)}</text>`
       );
     }
-    if (sol) sol.cells.forEach((c, i) => out.push(solutionMark(c.c * CELL, c.r * CELL, i + 1)));
+    if (sol) sol.cells.forEach((c, i) => out.push(solutionMark(c.c * CELL, c.r * CELL, i + 1, sol.color ?? "#ffffff")));
     for (const c of inp.solCandidates) {
       out.push(`<circle cx="${c.c * CELL + SOL.cx}" cy="${c.r * CELL + SOL.cy}" r="${SOL.r}" fill="none" stroke="${COLOR.accent}" stroke-width="2" stroke-dasharray="4 3"/>`);
     }
@@ -1118,16 +1123,15 @@
     }
     return out.join("");
   }
-  function solutionMark(x, y, n2) {
-    const { start, end } = solArcPoints(x, y);
-    return `<path d="M ${start[0]} ${start[1]} A ${SOL.r} ${SOL.r} 0 1 1 ${end[0]} ${end[1]}" fill="none" stroke="${COLOR.ink}" stroke-width="${SOL.stroke}" pointer-events="none"/><text x="${x + SOL.numX}" y="${y + SOL.numY}" font-family="${esc(LETTER_FONT)}" font-size="${SOL.numSize}" font-weight="700" text-anchor="middle" fill="${COLOR.ink}" pointer-events="none">${n2}</text>`;
+  function solutionMark(x, y, n2, bg) {
+    return `<circle cx="${x + SOL.cx}" cy="${y + SOL.cy}" r="${SOL.r}" fill="none" stroke="${COLOR.ink}" stroke-width="${SOL.stroke}" pointer-events="none"/><text x="${x + SOL.numRight}" y="${y + SOL.numY}" font-family="${esc(LETTER_FONT)}" font-size="${SOL.numSize}" font-weight="700" text-anchor="end" fill="${COLOR.ink}" stroke="${bg}" stroke-width="${SOL.numHalo}" stroke-linejoin="round" paint-order="stroke" pointer-events="none">${n2}</text>`;
+  }
+  function solutionRowFor(p) {
+    const a = puzzleArea(p) ?? { minR: 0, minC: 0, maxR: p.frame.rows - 1, maxC: p.frame.cols - 1 };
+    return solutionRowLayout(p, (a.maxC + 1) * CELL, (a.maxR + 1) * CELL);
   }
   function renderSolutionRow(p) {
-    const b = wordBounds(p);
-    const rectMode = p.mode === "rect" || !b;
-    const left = rectMode ? 0 : b.minC * CELL;
-    const bottom = rectMode ? p.frame.rows * CELL : (b.maxR + 1) * CELL;
-    const row = solutionRowLayout(p, left, bottom);
+    const row = solutionRowFor(p);
     if (!row) return "";
     const color = p.solution?.color ?? null;
     const out = ['<g class="sol-row">'];
@@ -2118,6 +2122,17 @@
       this.ops.push(path + " S");
       return this;
     }
+    strokeHex(hex) {
+      const v = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+      this.ops.push(`${v.map(n).join(" ")} RG`);
+      return this;
+    }
+    /** Nur die Umrisslinie des Textes (für den weißen Rand um Zahlen); Strichstärke vorher mit lineWidth. */
+    textOutline(x, y, s, font, sizeMm) {
+      const f = font === "bold" ? "F1" : "F2";
+      this.ops.push(`q 1 j 1 J BT /${f} ${n(sizeMm * MM)} Tf 1 Tr ${this.x(x)} ${this.y(y)} Td (${encodeText(s)}) Tj ET Q`);
+      return this;
+    }
     strokeColor(gray) {
       this.ops.push(`${n(gray)} G`);
       return this;
@@ -2244,12 +2259,26 @@ ${xref}
   }
   function maxFitMm(p, _withTitle = true) {
     const a = printArea(p);
+    void a;
     const w = A4.w - 2 * PDF.margin;
     const h = A4.h - 2 * PDF.margin - (PDF.titleGap + PDF.titleSize);
-    const below = p.solution?.display === "below" && solutionLength(p.solution) > 0;
-    const rows = a.rows + (below ? 1.6 : 0);
-    const cols = below ? Math.max(a.cols, solutionLength(p.solution) + (p.solution.label.trim() ? SOL.labelWidth / CELL : 0)) : a.cols;
+    const b = printBox(p);
+    const cols = (b.x1 - b.x0) / CELL;
+    const rows = (b.y1 - b.y0) / CELL;
     return Math.floor(Math.min(w / cols, h / rows) * 2) / 2;
+  }
+  function printBox(p) {
+    const a = printArea(p);
+    const b = { x0: a.minC * CELL, y0: a.minR * CELL, x1: (a.minC + a.cols) * CELL, y1: (a.minR + a.rows) * CELL };
+    const row = p.solution?.display === "below" ? solutionRowFor(p) : null;
+    if (row) {
+      const r = solRowBox(row);
+      b.x0 = Math.min(b.x0, r.x0);
+      b.y0 = Math.min(b.y0, r.y0);
+      b.x1 = Math.max(b.x1, r.x1);
+      b.y1 = Math.max(b.y1, r.y1);
+    }
+    return b;
   }
   function autoCellMm(p, withTitle) {
     return Math.min(PDF.maxCell, maxFitMm(p, withTitle));
@@ -2272,14 +2301,16 @@ ${xref}
     const k = cell / CELL;
     const title = o.title.trim();
     let top = PDF.margin;
-    const ox = (A4.w - a.cols * cell) / 2;
+    const box = printBox(p);
+    const bx = (A4.w - (box.x1 - box.x0) / CELL * cell) / 2;
+    const ox = bx + (a.minC * CELL - box.x0) * k;
     if (title || solution) {
       const t = solution ? title ? `${title} \u2013 L\xF6sung` : "L\xF6sung" : title;
       const size = PDF.titleSize;
       pg.fillColor(0).text(ox, top + size * 0.75, t, "bold", size);
       top += PDF.titleGap + size * 0.4;
     }
-    const oy = top;
+    const oy = top + (a.minR * CELL - box.y0) * k;
     const X = (wx) => ox + (wx - a.minC * CELL) * k;
     const Y = (wy) => oy + (wy - a.minR * CELL) * k;
     const idx = buildIndex(p);
@@ -2313,10 +2344,15 @@ ${xref}
           }
         }
         pg.strokeColor(0).lineWidth(SOL.stroke * k * 0.9);
-        pg.arc(x + SOL.cx * k, y + SOL.cy * k, SOL.r * k, SOL.gapTo, SOL.gapFrom + 360);
+        pg.arc(x + SOL.cx * k, y + SOL.cy * k, SOL.r * k, 0, 360);
         const num = String(i + 1);
-        const nw = measureBold(num, SOL.numSize);
-        pg.fillColor(0).text(x + (SOL.numX - nw / 2) * k, y + SOL.numY * k, num, "bold", SOL.numSize * k);
+        const nx = x + (SOL.numRight - measureBold(num, SOL.numSize)) * k;
+        const ny = y + SOL.numY * k;
+        if (sol.color) pg.strokeHex(sol.color);
+        else pg.strokeColor(1);
+        pg.lineWidth(SOL.numHalo * k).textOutline(nx, ny, num, "bold", SOL.numSize * k);
+        pg.fillColor(0).text(nx, ny, num, "bold", SOL.numSize * k);
+        pg.strokeColor(0);
       });
       pg.lineWidth(PDF.gridLine).strokeColor(0);
       drawSolutionRow(pg, p, a, X, Y, k, cell, solution);
@@ -2336,17 +2372,17 @@ ${xref}
         pg.strokeColor(0).lineWidth(PDF.gridLine);
       }
       ws.forEach((cw, i) => {
-        const box = clueTextBox(split, i === 0 ? 0 : 1);
+        const box2 = clueTextBox(split, i === 0 ? 0 : 1);
         const fit = fitClueWith(cw.text, split, measureClue);
         const lh = fit.size * 1.08;
         let lines = fit.lines.map(plainText);
         if (fit.overflow) {
-          const max = Math.max(1, Math.floor(box.h / lh));
+          const max = Math.max(1, Math.floor(box2.h / lh));
           if (lines.length > max) lines = [...lines.slice(0, max - 1), lines[max - 1].replace(/-?$/, "") + "\u2026"];
         }
-        const total = Math.min(lines.length * lh, box.h);
-        const first = y0 + box.y + (box.h - total) / 2 + fit.size * 0.8;
-        const cx = x0 + box.x + box.w / 2;
+        const total = Math.min(lines.length * lh, box2.h);
+        const first = y0 + box2.y + (box2.h - total) / 2 + fit.size * 0.8;
+        const cx = x0 + box2.x + box2.w / 2;
         pg.fillColor(1);
         lines.forEach((l, j) => {
           const lw = measureClue(l, fit.size);
@@ -2377,7 +2413,8 @@ ${xref}
     pg.lineWidth(PDF.gridLine);
   }
   function drawSolutionRow(pg, p, a, X, Y, k, cell, solution) {
-    const row = solutionRowLayout(p, a.minC * CELL, (a.minR + a.rows) * CELL);
+    void a;
+    const row = solutionRowFor(p);
     if (!row) return;
     const color = p.solution?.color ?? null;
     if (row.label) {
@@ -2867,6 +2904,16 @@ ${xref}
       const open = this.settings.validate ? this.p.words.filter((w) => wordIssues(this.p, w).length).length : 0;
       this.el.stats.textContent = `${n2} ${n2 === 1 ? "Wort" : "W\xF6rter"}${this.settings.validate && open ? ` \xB7 ${open} mit Hinweisen` : ""} \xB7 Rahmen ${this.p.frame.cols} \xD7 ${this.p.frame.rows}`;
     }
+    /** Liegt der Punkt auf der Lösungszeile unter dem Rätsel? */
+    solBelowHit(pt) {
+      if (this.p.solution?.display !== "below") return false;
+      const row = solutionRowFor(this.p);
+      if (!row || !row.boxes.length) return false;
+      const xs = row.boxes.map((b) => b.x);
+      const x0 = Math.min(...xs, row.label ? row.label.x : Infinity);
+      const y0 = row.boxes[0].y;
+      return pt.x >= x0 && pt.x <= Math.max(...xs) + CELL && pt.y >= y0 && pt.y <= y0 + CELL;
+    }
     get fillMenu() {
       return document.getElementById("fill-menu");
     }
@@ -3093,6 +3140,24 @@ ${xref}
           return;
         }
       }
+      if (!this.entry && this.solBelowHit(wpt)) {
+        const s = this.p.solution;
+        const now = performance.now();
+        if (this.lastClick?.id === "solbelow" && now - this.lastClick.t < 450) {
+          this.lastClick = null;
+          if (s.offset) {
+            this.history.record(this.p);
+            delete s.offset;
+            this.flash("L\xF6sungszeile wieder rechtsb\xFCndig unter dem R\xE4tsel");
+            this.changed();
+          }
+          return;
+        }
+        this.lastClick = { id: "solbelow", t: now };
+        this.drag = { kind: "solbelow", a: wpt, orig: { ...s.offset ?? { x: 0, y: 0 } }, moved: false };
+        svg.setPointerCapture(e.pointerId);
+        return;
+      }
       const cell = this.toCell(e.clientX, e.clientY);
       const half = wpt.y - cell.r * CELL < CELL / 2 ? 0 : 1;
       if (e.shiftKey || e.ctrlKey || e.metaKey) {
@@ -3173,6 +3238,20 @@ ${xref}
         d.b = this.toWorld(e.clientX, e.clientY);
         d.ids = this.wordsInRect(d.a, d.b);
         this.render();
+        return;
+      }
+      if (d.kind === "solbelow") {
+        const w = this.toWorld(e.clientX, e.clientY);
+        const x = d.orig.x + Math.round((w.x - d.a.x) / CELL) * CELL;
+        const y = d.orig.y + Math.round((w.y - d.a.y) / (CELL / 4)) * (CELL / 4);
+        const s = this.p.solution;
+        const cur = s.offset ?? { x: 0, y: 0 };
+        if (cur.x !== x || cur.y !== y) {
+          s.offset = { x, y };
+          d.moved = true;
+          this.showHint("Loslassen, um die L\xF6sungszeile hier abzulegen \xB7 Doppelklick: zur\xFCck an den Standardplatz", true);
+          this.render();
+        }
         return;
       }
       if (d.kind === "solrow") {
@@ -3306,6 +3385,19 @@ ${xref}
         this.panel.reveal(this.selWordId);
         return;
       }
+      if (d.kind === "solbelow") {
+        const s = this.p.solution;
+        const target = s.offset;
+        s.offset = d.orig.x || d.orig.y ? d.orig : void 0;
+        if (d.moved && target && (target.x !== d.orig.x || target.y !== d.orig.y)) {
+          this.history.record(this.p);
+          if (target.x || target.y) s.offset = target;
+          else delete s.offset;
+          this.changed();
+        } else this.render();
+        this.showHint();
+        return;
+      }
       if (d.kind === "solrow") {
         const s = this.p.solution;
         const target = { ...s.inline };
@@ -3436,6 +3528,12 @@ ${xref}
           cv.dataset.hover = edge === "right" || edge === "left" ? "resize-x" : edge === "bottom" || edge === "top" ? "resize-y" : "resize-xy";
           return;
         }
+      }
+      if (!this.entry && this.solBelowHit(this.toWorld(e.clientX, e.clientY))) {
+        cv.dataset.hover = "move";
+        this.showHint("Ziehen: L\xF6sungszeile verschieben \xB7 Doppelklick: zur\xFCck rechtsb\xFCndig unter das R\xE4tsel");
+        this.forcedHover = true;
+        return;
       }
       if (sel && !this.entry) {
         const wpt = this.toWorld(e.clientX, e.clientY);

@@ -1,11 +1,12 @@
 /**
  * PDF-Export (A4, fixe Millimeter-Maße): Rätselseite und/oder Lösungsseite in einer Datei.
  */
-import { buildIndex, isStraight, solutionLength, startPos, wordsAtClue, type BlockStyle, type Puzzle, type Word } from '../core/model';
+import { buildIndex, isStraight, startPos, wordsAtClue, type BlockStyle, type Puzzle, type Word } from '../core/model';
 import { filledCells, fillOf, puzzleArea } from '../core/fill';
 import { plainText } from '../core/textfit';
 import { A4, PdfDocument, type PdfPage } from '../core/pdfwriter';
-import { CELL, SOL, clueTextBox, fitClueWith, solutionRowLayout } from './layout';
+import { CELL, SOL, clueTextBox, fitClueWith, solRowBox, type SolRow } from './layout';
+import { solutionRowFor } from './render';
 
 // ---- Stellschrauben (Millimeter) ----
 export const PDF = {
@@ -48,14 +49,30 @@ export function printArea(p: Puzzle): Area {
 /** Größte Feldgröße, bei der das Rätsel noch auf die A4-Seite passt. */
 export function maxFitMm(p: Puzzle, _withTitle = true): number {
   const a = printArea(p);
+  void a;
   const w = A4.w - 2 * PDF.margin;
   // Lösungsseite hat immer eine Titelzeile („Lösung“) → mit Titel rechnen
   const h = A4.h - 2 * PDF.margin - (PDF.titleGap + PDF.titleSize);
-  // Lösungszeile unter dem Rätsel braucht 1,6 Feldhöhen und ggf. mehr Breite
-  const below = p.solution?.display === 'below' && solutionLength(p.solution) > 0;
-  const rows = a.rows + (below ? 1.6 : 0);
-  const cols = below ? Math.max(a.cols, solutionLength(p.solution) + (p.solution!.label.trim() ? SOL.labelWidth / CELL : 0)) : a.cols;
+  // Rätsel samt Lösungszeile darunter (auch verschoben)
+  const b = printBox(p);
+  const cols = (b.x1 - b.x0) / CELL;
+  const rows = (b.y1 - b.y0) / CELL;
   return Math.floor(Math.min(w / cols, h / rows) * 2) / 2;
+}
+
+/** Gedruckte Fläche in Weltkoordinaten: Rätselbereich plus Lösungszeile unter dem Rätsel. */
+function printBox(p: Puzzle): { x0: number; y0: number; x1: number; y1: number } {
+  const a = printArea(p);
+  const b = { x0: a.minC * CELL, y0: a.minR * CELL, x1: (a.minC + a.cols) * CELL, y1: (a.minR + a.rows) * CELL };
+  const row = p.solution?.display === 'below' ? solutionRowFor(p) : null;
+  if (row) {
+    const r = solRowBox(row);
+    b.x0 = Math.min(b.x0, r.x0);
+    b.y0 = Math.min(b.y0, r.y0);
+    b.x1 = Math.max(b.x1, r.x1);
+    b.y1 = Math.max(b.y1, r.y1);
+  }
+  return b;
 }
 
 /** Vorschlag: so groß wie möglich, aber höchstens PDF.maxCell (Zeitungsgröße). */
@@ -84,7 +101,10 @@ function drawPage(pg: PdfPage, p: Puzzle, o: PdfOptions, cell: number, solution:
   const k = cell / CELL; // mm pro Zeichen-Einheit
   const title = o.title.trim();
   let top = PDF.margin;
-  const ox = (A4.w - a.cols * cell) / 2;
+  const box = printBox(p);
+  // ganze Fläche (inkl. Lösungszeile) waagrecht zentrieren
+  const bx = (A4.w - ((box.x1 - box.x0) / CELL) * cell) / 2;
+  const ox = bx + (a.minC * CELL - box.x0) * k; // linke Kante des Rätsels
   if (title || solution) {
     // Titel bündig mit dem linken Rand des Rätsels
     const t = solution ? (title ? `${title} – Lösung` : 'Lösung') : title;
@@ -92,7 +112,7 @@ function drawPage(pg: PdfPage, p: Puzzle, o: PdfOptions, cell: number, solution:
     pg.fillColor(0).text(ox, top + size * 0.75, t, 'bold', size);
     top += PDF.titleGap + size * 0.4;
   }
-  const oy = top;
+  const oy = top + (a.minR * CELL - box.y0) * k; // obere Kante des Rätsels
   // Weltkoordinaten (Zeichen-Einheiten) → mm auf der Seite
   const X = (wx: number) => ox + (wx - a.minC * CELL) * k;
   const Y = (wy: number) => oy + (wy - a.minR * CELL) * k;
@@ -134,10 +154,16 @@ function drawPage(pg: PdfPage, p: Puzzle, o: PdfOptions, cell: number, solution:
         }
       }
       pg.strokeColor(0).lineWidth(SOL.stroke * k * 0.9);
-      pg.arc(x + SOL.cx * k, y + SOL.cy * k, SOL.r * k, SOL.gapTo, SOL.gapFrom + 360);
+      pg.arc(x + SOL.cx * k, y + SOL.cy * k, SOL.r * k, 0, 360);
+      // Nummer rechts unten, mit Rand in Hintergrundfarbe über dem Kreis
       const num = String(i + 1);
-      const nw = measureBold(num, SOL.numSize);
-      pg.fillColor(0).text(x + (SOL.numX - nw / 2) * k, y + SOL.numY * k, num, 'bold', SOL.numSize * k);
+      const nx = x + (SOL.numRight - measureBold(num, SOL.numSize)) * k;
+      const ny = y + SOL.numY * k;
+      if (sol.color) pg.strokeHex(sol.color);
+      else pg.strokeColor(1);
+      pg.lineWidth(SOL.numHalo * k).textOutline(nx, ny, num, 'bold', SOL.numSize * k);
+      pg.fillColor(0).text(nx, ny, num, 'bold', SOL.numSize * k);
+      pg.strokeColor(0);
     });
     pg.lineWidth(PDF.gridLine).strokeColor(0);
     drawSolutionRow(pg, p, a, X, Y, k, cell, solution);
@@ -217,7 +243,8 @@ function drawSolutionRow(
   cell: number,
   solution: boolean,
 ): void {
-  const row = solutionRowLayout(p, a.minC * CELL, (a.minR + a.rows) * CELL);
+  void a;
+  const row: SolRow | null = solutionRowFor(p);
   if (!row) return;
   const color = p.solution?.color ?? null;
   if (row.label) {

@@ -144,9 +144,11 @@ technisch nicht geht (z. B. ein Wort quer durch ein Fragekästchen). Neue Rätse
 - Reiter „Lösungswort“ im Seitenpanel; Felder per **Alt + Klick** oder Modus **„Felder wählen“** (Klick = nächster
   Lösungsbuchstabe, nochmal = entfernen). Reihenfolge = Nummer, mit ↑ ↓ änderbar.
 - Optional **Lösungswort vorgeben**: zeigt den nächsten gesuchten Buchstaben und umkreist passende Felder blau.
-- Darstellung wie im Druck: **Kreis mit Lücke rechts unten, Nummer in der Lücke**; optional **einfärben**
+- Darstellung wie im Druck: **Kreis eng um den Buchstaben, Nummer ganz rechts unten**; ein schmaler Rand in
+  Hintergrundfarbe um die Zahl unterbricht den Kreis (keine fixe Lücke); optional **einfärben**
   (Orange, Gelb, Hellblau, Grün, Grau – kein Rot).
-- Lösungszeile **unter dem Rätsel** („Lösungswort:“ + nummerierte Kästchen) oder **im Rätsel** (Beschriftungsfeld
+- Lösungszeile **unter dem Rätsel** („Lösungswort:“ + nummerierte Kästchen, standardmäßig **rechtsbündig** mit
+  kleinem fixem Abstand; per Ziehen verschiebbar – waagrecht in ganzen Feldern –, Doppelklick = Standardplatz) oder **im Rätsel** (Beschriftungsfeld
   wie „Wappen von …“ + Kästchen; an der Beschriftung verschiebbar) oder gar nicht.
 - Lösungsfelder wandern beim Verschieben ihrer Wörter mit; im PDF identisch dargestellt.
 

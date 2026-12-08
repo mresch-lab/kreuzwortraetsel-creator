@@ -94,20 +94,22 @@ export function wordIssues(p: Puzzle, w: Word): IssueKind[] {
 // ---- Lösungswort (Kreis mit Lücke rechts unten, Zahl in der Lücke) ----
 /** Maße in Zeichen-Einheiten (Feld = 40), gelten für Bildschirm und PDF */
 export const SOL = {
+  // Kreis um den Buchstaben (Feld = 40 Einheiten)
   cx: 20,
-  cy: 19.5,
-  r: 16,
-  /** Lücke im Kreis zwischen diesen Winkeln (Grad, 0 = rechts, im Uhrzeigersinn) */
-  gapFrom: 14,
-  gapTo: 76,
+  cy: 20,
+  r: 17.5,
   stroke: 1.4,
-  numX: 32.2,
-  numY: 36.6, // Grundlinie der Zahl
-  numSize: 10.5,
+  // Nummer ganz rechts unten; ihr Rand in Hintergrundfarbe überdeckt den Kreis
+  numRight: 37.8, // rechte Kante der Zahl
+  numY: 37.8, // Grundlinie der Zahl
+  numSize: 11.5,
+  numHalo: 3, // Breite des Randes um die Zahl
+  /** Abstand Rätsel → Lösungszeile darunter */
+  belowGap: 10,
   /** Nummer in den Kästchen der Lösungszeile (links oben) */
   boxNumX: 3.5,
   boxNumY: 11,
-  boxNumSize: 9.5,
+  boxNumSize: 10.5,
   /** Breite der Beschriftung vor der Lösungszeile unter dem Rätsel */
   labelWidth: 120,
 };
@@ -122,14 +124,6 @@ export const SOL_COLORS: { name: string; value: string | null }[] = [
   { name: 'Grau', value: '#c9ced6' },
 ];
 
-export function solArcPoints(x: number, y: number): { start: [number, number]; end: [number, number] } {
-  const pt = (deg: number): [number, number] => {
-    const a = (deg * Math.PI) / 180;
-    return [x + SOL.cx + SOL.r * Math.cos(a), y + SOL.cy + SOL.r * Math.sin(a)];
-  };
-  return { start: pt(SOL.gapTo), end: pt(SOL.gapFrom + 360) };
-}
-
 export interface SolBox {
   x: number;
   y: number;
@@ -139,6 +133,14 @@ export interface SolBox {
   hint: string;
 }
 
+/** Umriss der Zeile (Beschriftung + Kästchen) in Weltkoordinaten */
+export function solRowBox(row: SolRow): { x0: number; y0: number; x1: number; y1: number } {
+  const xs = row.boxes.map((b) => b.x);
+  const x0 = Math.min(...xs, row.label ? row.label.x : Infinity);
+  const y0 = row.boxes[0].y;
+  return { x0, y0, x1: Math.max(...xs) + CELL, y1: y0 + CELL };
+}
+
 export interface SolRow {
   label: { x: number; y: number; w: number; h: number; text: string; inline: boolean } | null;
   boxes: SolBox[];
@@ -146,9 +148,9 @@ export interface SolRow {
 
 /**
  * Lage der Lösungszeile in Weltkoordinaten.
- * bottom/left: untere linke Ecke des gedruckten Bereichs (für „unter dem Rätsel“).
+ * right/bottom: rechte untere Ecke des Rätsels – die Zeile steht standardmäßig rechtsbündig darunter.
  */
-export function solutionRowLayout(p: Puzzle, left: number, bottom: number): SolRow | null {
+export function solutionRowLayout(p: Puzzle, right: number, bottom: number): SolRow | null {
   const s = p.solution;
   if (!s || s.display === 'none') return null;
   const n = solutionLength(s);
@@ -171,11 +173,13 @@ export function solutionRowLayout(p: Puzzle, left: number, bottom: number): SolR
       boxes: Array.from({ length: n }, (_, i) => mk(x0 + (i + 1) * CELL, y0, i)),
     };
   }
-  const y0 = bottom + CELL * 0.6;
   const lw = s.label.trim() ? SOL.labelWidth : 0;
+  const off = s.offset ?? { x: 0, y: 0 };
+  const y0 = bottom + SOL.belowGap + off.y;
+  const x0 = right - n * CELL + off.x; // erstes Kästchen; Beschriftung links davor
   return {
-    label: lw ? { x: left, y: y0, w: lw, h: CELL, text: s.label, inline: false } : null,
-    boxes: Array.from({ length: n }, (_, i) => mk(left + lw + i * CELL, y0, i)),
+    label: lw ? { x: x0 - lw, y: y0, w: lw, h: CELL, text: s.label, inline: false } : null,
+    boxes: Array.from({ length: n }, (_, i) => mk(x0 + i * CELL, y0, i)),
   };
 }
 
