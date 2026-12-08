@@ -925,6 +925,10 @@
     numSize: 11.5,
     numHalo: 3,
     // Breite des Randes um die Zahl
+    numDigitW: 0.556,
+    // Ziffernbreite (× Schriftgröße), für die Fläche hinter mehrstelligen Zahlen
+    numCapH: 0.72,
+    // Ziffernhöhe (× Schriftgröße)
     /** Abstand Rätsel → Lösungszeile darunter */
     belowGap: 10,
     /** Nummer in den Kästchen der Lösungszeile (links oben) */
@@ -1124,7 +1128,9 @@
     return out.join("");
   }
   function solutionMark(x, y, n2, bg) {
-    return `<circle cx="${x + SOL.cx}" cy="${y + SOL.cy}" r="${SOL.r}" fill="none" stroke="${COLOR.ink}" stroke-width="${SOL.stroke}" pointer-events="none"/><text x="${x + SOL.numRight}" y="${y + SOL.numY}" font-family="${esc(LETTER_FONT)}" font-size="${SOL.numSize}" font-weight="700" text-anchor="end" fill="${COLOR.ink}" stroke="${bg}" stroke-width="${SOL.numHalo}" stroke-linejoin="round" paint-order="stroke" pointer-events="none">${n2}</text>`;
+    const w = String(n2).length * SOL.numDigitW * SOL.numSize;
+    const h = SOL.numCapH * SOL.numSize;
+    return `<circle cx="${x + SOL.cx}" cy="${y + SOL.cy}" r="${SOL.r}" fill="none" stroke="${COLOR.ink}" stroke-width="${SOL.stroke}" pointer-events="none"/><rect x="${x + SOL.numRight - w}" y="${y + SOL.numY - h}" width="${w}" height="${h}" fill="${bg}" pointer-events="none"/><text x="${x + SOL.numRight}" y="${y + SOL.numY}" font-family="${esc(LETTER_FONT)}" font-size="${SOL.numSize}" font-weight="700" text-anchor="end" fill="${COLOR.ink}" stroke="${bg}" stroke-width="${SOL.numHalo}" stroke-linejoin="round" paint-order="stroke" pointer-events="none">${n2}</text>`;
   }
   function solutionRowFor(p) {
     const a = puzzleArea(p) ?? { minR: 0, minC: 0, maxR: p.frame.rows - 1, maxC: p.frame.cols - 1 };
@@ -2348,8 +2354,11 @@ ${xref}
         const num = String(i + 1);
         const nx = x + (SOL.numRight - measureBold(num, SOL.numSize)) * k;
         const ny = y + SOL.numY * k;
-        if (sol.color) pg.strokeHex(sol.color);
-        else pg.strokeColor(1);
+        const bw = num.length * SOL.numDigitW * SOL.numSize * k;
+        const bh = SOL.numCapH * SOL.numSize * k;
+        if (sol.color) pg.fillHex(sol.color).strokeHex(sol.color);
+        else pg.fillColor(1).strokeColor(1);
+        pg.rect(x + SOL.numRight * k - bw, ny - bh, bw, bh, "fill");
         pg.lineWidth(SOL.numHalo * k).textOutline(nx, ny, num, "bold", SOL.numSize * k);
         pg.fillColor(0).text(nx, ny, num, "bold", SOL.numSize * k);
         pg.strokeColor(0);

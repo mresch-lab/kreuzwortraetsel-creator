@@ -104,6 +104,8 @@ export const SOL = {
   numY: 37.8, // Grundlinie der Zahl
   numSize: 11.5,
   numHalo: 3, // Breite des Randes um die Zahl
+  numDigitW: 0.556, // Ziffernbreite (× Schriftgröße), für die Fläche hinter mehrstelligen Zahlen
+  numCapH: 0.72, // Ziffernhöhe (× Schriftgröße)
   /** Abstand Rätsel → Lösungszeile darunter */
   belowGap: 10,
   /** Nummer in den Kästchen der Lösungszeile (links oben) */

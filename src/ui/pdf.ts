@@ -159,8 +159,12 @@ function drawPage(pg: PdfPage, p: Puzzle, o: PdfOptions, cell: number, solution:
       const num = String(i + 1);
       const nx = x + (SOL.numRight - measureBold(num, SOL.numSize)) * k;
       const ny = y + SOL.numY * k;
-      if (sol.color) pg.strokeHex(sol.color);
-      else pg.strokeColor(1);
+      // Fläche hinter der Zahl (auch zwischen den Ziffern) und Rand in Hintergrundfarbe
+      const bw = num.length * SOL.numDigitW * SOL.numSize * k;
+      const bh = SOL.numCapH * SOL.numSize * k;
+      if (sol.color) pg.fillHex(sol.color).strokeHex(sol.color);
+      else pg.fillColor(1).strokeColor(1);
+      pg.rect(x + SOL.numRight * k - bw, ny - bh, bw, bh, 'fill');
       pg.lineWidth(SOL.numHalo * k).textOutline(nx, ny, num, 'bold', SOL.numSize * k);
       pg.fillColor(0).text(nx, ny, num, 'bold', SOL.numSize * k);
       pg.strokeColor(0);
