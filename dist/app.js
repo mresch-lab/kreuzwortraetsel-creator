@@ -1348,12 +1348,14 @@ ${xref}
     if (p.mode === "rect" || !b) return { minR: 0, minC: 0, rows: p.frame.rows, cols: p.frame.cols };
     return { minR: b.minR, minC: b.minC, rows: b.maxR - b.minR + 1, cols: b.maxC - b.minC + 1 };
   }
-  function autoCellMm(p, withTitle) {
+  function maxFitMm(p, _withTitle = true) {
     const a = printArea(p);
     const w = A4.w - 2 * PDF.margin;
-    const h = A4.h - 2 * PDF.margin - (withTitle ? PDF.titleGap + PDF.titleSize : 0);
-    const c = Math.min(PDF.maxCell, w / a.cols, h / a.rows);
-    return Math.floor(c * 2) / 2;
+    const h = A4.h - 2 * PDF.margin - (PDF.titleGap + PDF.titleSize);
+    return Math.floor(Math.min(w / a.cols, h / a.rows) * 2) / 2;
+  }
+  function autoCellMm(p, withTitle) {
+    return Math.min(PDF.maxCell, maxFitMm(p, withTitle));
   }
   var ctx2 = document.createElement("canvas").getContext("2d");
   function measureBold(text, size) {
@@ -3001,9 +3003,9 @@ ${xref}
       title.value = this.p.title ?? "";
       cell.value = String(autoCellMm(this.p, !!title.value.trim()));
       const update = () => {
-        const fit = autoCellMm(this.p, !!title.value.trim());
-        cell.max = String(Math.max(5, Math.floor(Math.min(15, (210 - 30) / a.cols) * 2) / 2));
-        const mm = +cell.value || fit;
+        const fit = maxFitMm(this.p, !!title.value.trim());
+        cell.max = String(fit);
+        const mm = +cell.value || autoCellMm(this.p, !!title.value.trim());
         const open = this.p.words.filter((w) => wordIssues(this.p, w).length).length;
         const parts = [
           `${a.cols} \xD7 ${a.rows} Felder \u2192 ${Math.round(a.cols * mm)} \xD7 ${Math.round(a.rows * mm)} mm auf A4`,

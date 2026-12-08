@@ -119,7 +119,7 @@ Zellenmitte, dort die Spitze in Laufrichtung; Außenkante der Spitze bündig mit
 ### PDF-Export
 
 - Knopf „PDF“: A4, fixe Millimeter-Maße, Rätsel- und/oder Lösungsseite **in einer Datei**.
-- Optionaler Titel (wird im Rätsel gespeichert), Feldgröße automatisch (max. 12 mm) oder frei wählbar;
+- Optionaler Titel (wird im Rätsel gespeichert), Feldgröße automatisch (max. 12 mm) oder von Hand bis zur Seitengrenze;
   Warnung, wenn es nicht auf A4 passt oder Wörter noch Hinweise haben.
 - Gedruckt wird beim Rechteck-Rätsel der Rahmen (mit Außenrahmen), beim freien Rätsel der Bereich der Wörter.
 - Eigener kleiner PDF-Schreiber (Helvetica, schmal gezogen für die Fragen), keine Bibliothek.

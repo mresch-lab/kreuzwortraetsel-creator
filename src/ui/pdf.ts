@@ -41,12 +41,18 @@ export function printArea(p: Puzzle): Area {
   return { minR: b.minR, minC: b.minC, rows: b.maxR - b.minR + 1, cols: b.maxC - b.minC + 1 };
 }
 
-export function autoCellMm(p: Puzzle, withTitle: boolean): number {
+/** Größte Feldgröße, bei der das Rätsel noch auf die A4-Seite passt. */
+export function maxFitMm(p: Puzzle, _withTitle = true): number {
   const a = printArea(p);
   const w = A4.w - 2 * PDF.margin;
-  const h = A4.h - 2 * PDF.margin - (withTitle ? PDF.titleGap + PDF.titleSize : 0);
-  const c = Math.min(PDF.maxCell, w / a.cols, h / a.rows);
-  return Math.floor(c * 2) / 2;
+  // Lösungsseite hat immer eine Titelzeile („Lösung“) → mit Titel rechnen
+  const h = A4.h - 2 * PDF.margin - (PDF.titleGap + PDF.titleSize);
+  return Math.floor(Math.min(w / a.cols, h / a.rows) * 2) / 2;
+}
+
+/** Vorschlag: so groß wie möglich, aber höchstens PDF.maxCell (Zeitungsgröße). */
+export function autoCellMm(p: Puzzle, withTitle: boolean): number {
+  return Math.min(PDF.maxCell, maxFitMm(p, withTitle));
 }
 
 // Messung mit Arial/Helvetica (gleiche Laufweiten) – passend zu den PDF-Standardschriften

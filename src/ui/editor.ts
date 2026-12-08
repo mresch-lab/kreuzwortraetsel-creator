@@ -42,7 +42,7 @@ import { CELL, fitClue, isSplit, wordIssues } from './layout';
 import { LOCK_POS, frameHandles, gridPatternDefs, handlePos, renderWorld, type FrameBox, type FrameEdge, type Preview, type Proposal } from './render';
 import { Panel, type PanelHost } from './panel';
 import { SuggestBar, type SuggestState } from './suggest';
-import { autoCellMm, buildPdf, downloadPdf, printArea } from './pdf';
+import { autoCellMm, buildPdf, downloadPdf, maxFitMm, printArea } from './pdf';
 import type { Entry as DictEntry } from '../core/dictionary';
 import { downloadPuzzle, loadPuzzle, loadSettings, readPuzzleFile, savePuzzle, saveSettings, type Settings } from './storage';
 
@@ -1630,9 +1630,9 @@ export class Editor implements PanelHost {
     title.value = this.p.title ?? '';
     cell.value = String(autoCellMm(this.p, !!title.value.trim()));
     const update = () => {
-      const fit = autoCellMm(this.p, !!title.value.trim());
-      cell.max = String(Math.max(5, Math.floor(Math.min(15, (210 - 30) / a.cols) * 2) / 2));
-      const mm = +cell.value || fit;
+      const fit = maxFitMm(this.p, !!title.value.trim());
+      cell.max = String(fit);
+      const mm = +cell.value || autoCellMm(this.p, !!title.value.trim());
       const open = this.p.words.filter((w) => wordIssues(this.p, w).length).length;
       const parts = [
         `${a.cols} × ${a.rows} Felder → ${Math.round(a.cols * mm)} × ${Math.round(a.rows * mm)} mm auf A4`,
