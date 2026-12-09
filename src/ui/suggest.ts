@@ -44,6 +44,8 @@ export class SuggestBar {
   private key = '';
   private items: Entry[] = [];
   private showMore = false;
+  private moreFor = '';
+  private lastWordId = '';
 
   constructor(
     private el: HTMLElement,
@@ -59,6 +61,7 @@ export class SuggestBar {
       else if (act === 'expand') host.expand();
       else if (act === 'more') {
         this.showMore = true;
+        this.moreFor = this.lastWordId;
         this.key = '';
         host.dictionaryReady();
       } else if (act === 'len') host.setLength(+t.dataset.len!);
@@ -106,11 +109,13 @@ export class SuggestBar {
       return;
     }
     this.el.hidden = false;
+    this.lastWordId = st.wordId;
     this.el.style.left = `${st.x}px`;
     this.el.style.top = `${st.y}px`;
     const key = `${st.wordId}|${st.pattern.join(',')}|${st.collapsed}|${!!this.dict}|${st.alts.map((a) => a.len).join(',')}|${this.showMore}|${st.keys}`;
     if (key === this.key) return;
-    if (!this.key.startsWith(`${st.wordId}|`)) this.showMore = false;
+    // anderes Wort → wieder kurze Liste (eigene Merkvariable, weil key beim Klick auf „mehr“ geleert wird)
+    if (st.wordId !== this.moreFor) this.showMore = false;
     this.key = key;
 
     if (st.collapsed) {

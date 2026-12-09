@@ -1661,6 +1661,8 @@
       this.key = "";
       this.items = [];
       this.showMore = false;
+      this.moreFor = "";
+      this.lastWordId = "";
       el.addEventListener("pointerdown", (e) => e.preventDefault());
       el.addEventListener("click", (e) => {
         const t = e.target.closest("[data-act]");
@@ -1670,6 +1672,7 @@
         else if (act === "expand") host.expand();
         else if (act === "more") {
           this.showMore = true;
+          this.moreFor = this.lastWordId;
           this.key = "";
           host.dictionaryReady();
         } else if (act === "len") host.setLength(+t.dataset.len);
@@ -1714,11 +1717,12 @@
         return;
       }
       this.el.hidden = false;
+      this.lastWordId = st.wordId;
       this.el.style.left = `${st.x}px`;
       this.el.style.top = `${st.y}px`;
       const key2 = `${st.wordId}|${st.pattern.join(",")}|${st.collapsed}|${!!this.dict}|${st.alts.map((a) => a.len).join(",")}|${this.showMore}|${st.keys}`;
       if (key2 === this.key) return;
-      if (!this.key.startsWith(`${st.wordId}|`)) this.showMore = false;
+      if (st.wordId !== this.moreFor) this.showMore = false;
       this.key = key2;
       if (st.collapsed) {
         this.items = [];
